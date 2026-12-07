@@ -1800,3 +1800,88 @@ The full regression suite exited **0** with **61 tests in 11.156 seconds, OK**. 
 ```
 
 The engineering checks and Git closure are separate. The worktree began with an empty index at `1e542d9` and overlapping hygiene and Step 5 edits. A concurrent writer staged the shared files during validation and created mixed commit `380b09d`, then committed the demo status and test follow-up as `5c7735c`. The first commit preserves the Step 5 evidence bytes, and its Phase A regression log was staged while empty. The completed regression log and documentation updates remain separate. The requested separation between hygiene and reliability commits is blocked. This audit left the Git history and index intact.
+
+## Phase B — Linux execution performance
+
+### Preregistration
+
+Registered **2026-11-27 22:16:52 +05:30 IST**, before collecting verifier timings. Linux may lower Python launch and teardown costs. Fixed K200 still launches four times as many candidates, so the within-platform K200/K50 ratio decides the gate. The saved Step 5 timings are an external historical Windows reference, measured before the Phase A verifier reliability changes under CPython 3.13.13, with 12 workers. Neither model loading nor embedding or retrieval time is in the standalone timing window.
+
+Use the following 120 Codeforces training IDs in this exact order, with 60 queries from each Step 5 half. Use the registered top-200 order from the 8,765-document corpus and the same parsed examples and trailing-integer-padding policy. The pinned CoIR APPS revision is `f22508f96b7a36c2415181ed8bb76f76e04ae2d5`. Read only training query rows and the requested candidate documents. Do not run the held-out CLI or recalculate ranking scores.
+
+```text
+q2103 q2381 q2393 q2119 q2051 q2011 q2096 q52 q2198 q2155 q2286 q111 q2343 q50 q2175 q2126 q2019 q2171 q87 q27 q2187 q1694 q8 q2384 q96 q2023 q1606 q30 q2334 q2224 q81 q2256 q70 q2203 q2395 q2206 q2128 q2145 q2056 q72 q2235 q2274 q2397 q2228 q19 q2112 q2312 q2249 q22 q1604 q2026 q2375 q6 q2135 q2239 q2159 q2039 q89 q76 q2059 q2030
+q14 q2373 q2107 q18 q2070 q2347 q2138 q2016 q122 q2193 q74 q2143 q2361 q68 q2149 q66 q2047 q2003 q2122 q2028 q2366 q2046 q2164 q2353 q2210 q2232 q2201 q2223 q2037 q2015 q106 q2318 q23 q88 q26 q2218 q4 q2364 q2101 q2387 q2004 q2071 q2068 q2323 q119 q37 q2048 q10 q2230 q2166 q2284 q2346 q2342 q2252 q1696 q1608 q2174 q2161 q2317
+```
+
+Use Docker Desktop 4.97.0, Engine 29.9.2, Linux WSL2 kernel `6.6.87.2-microsoft-standard-WSL2`, the i5-13420H host and the 12 CPUs exposed to the engine. Use the production Docker base `python:3.11-slim` resolved to digest `sha256:61e01f72680f86a5279ad510818ab7b2ee9f049822589d4e34e33e044360356c`. Record the installed Python patch level, dependency versions, affinity and effective cgroups before the timer starts. Use 12 verification workers, four Torch/OMP threads and one Torch inter-op thread, a one-second candidate timeout, 12 CPU quota, 4 GiB memory with swap capacity disabled, and 256 PIDs. Run as a non-root user without network, capabilities, host mounts or Docker socket. Use a read-only root filesystem, a bounded temporary filesystem, the default seccomp profile and an init process. The container bounds host exposure. Linux process groups cover ordinary descendants.
+
+Run fixed K50 and K200 twice each, in separate disposable containers and fresh checkpoints. Order K50 then K200 in repeat 1 and reverse arm order in repeat 2. Keep query order fixed. Cold means no verdict cache and a fresh container and Python candidate for each attempt. OS page caches are uncontrolled. Time the live reranker search with injected archived stage-1 scores, including subprocess execution and checkpoint work. Exclude dataset preparation, imports and Linux/image startup. Use a monotonic timer, parent process CPU, cgroup CPU and memory, and candidate launch instrumentation. Report mean, median, nearest-rank P90/P95, maximum, total, attempts, exits, passes, timeouts, errors, aborts, complete-case statistics and optional separately measured checkpoint recovery. Report the all-query denominator, including recorded aborts. Compare definitive verdicts and final rankings against both Windows repeat archives and distinguish status-only timing differences.
+
+Each repeat must have K200 mean at most 2× its paired K50 mean, zero infrastructure-induced query aborts, and zero unexplained definitive pass/fail changes. Require passing Linux cleanup tests and no material loss in security or reliability. Report P95 and peak memory independently. Do not change the default. Stop and preserve the partial output if containment tests or frozen hashes fail, held-out isolation fails, or an unrecoverable harness or container failure prevents complete measurement. Assess embedding memory in a separate offline runtime using the pinned E5-base-v2 model and training queries when available. Never time that assessment inside the standalone verification runs. [Fixed Step 5 panel](../artifacts/step5_adapt_run/plan.json)
+
+Preflight confirmed CPython **3.11.18**, Torch **2.15.0+cpu**, Gradio **6.32.0** and Datasets **5.2.0** inside the restricted Linux image. The initial research image omitted the already-existing evaluation-output helper from its allowlist. Its full regression run stopped before any timing. The rebuilt research image includes that helper while the public demo allowlist stays unchanged. [Initial test log](../artifacts/phase_b/linux_regression_preflight.txt)
+
+The separate memory check uses the first registered training query (`q2103`) and all 8,765 candidate documents. It loads the pinned model through the existing E5 and MTEB wrappers. The input cache contains only vectors selected by document-content keys. It encodes the training query through the normal query path, runs real similarity retrieval, then checks each depth in a fresh container. Sample parent RSS and cgroup charge at 20 ms and record the kernel's whole-container peak. The only bind mount in that diagnostic holds local model and approved training/candidate inputs and is read-only. The no-op launch diagnostic uses 100 serial candidate samples after ten warmups under the same runtime. It estimates interpreter startup plus capture and teardown independently of query and candidate work.
+
+### Docker and Linux containment
+
+The initial probe found the Docker Desktop client installed and its Linux daemon pipe absent. WSL was inaccessible under the workspace token. Outside that token, WSL2 and Hyper-V compute services were running, and the only WSL distribution was the stopped Docker Desktop distribution. The ordinary `docker desktop start` command restored the Linux engine. The demo and research images built successfully without changing global settings. The image allowlist contains 16 runtime inputs. A synthetic verifier smoke and a Gradio loopback HTTP 200 used the real demo image with synthetic data; no real demo startup or held-out dataset load occurred. The evaluator would load held-out data, so it stayed sealed. [Image build](../artifacts/phase_b/demo_image_build.txt) · [Synthetic UI startup](../artifacts/phase_b/demo_ui_smoke.txt)
+
+The old Linux subprocess path killed only the direct candidate. The Linux runner now starts a separate session and signals its group before reaping the leader. Reserving the leader PID during this operation avoids targeting a reused process-group ID. It closes the streams and raises on unconfirmed cleanup. The Windows Job Object path and the fallback on other platforms retain their execution policies. Linux tests verify ordinary descendants with redirected or inherited streams, timeout and failure behavior. Docker initialization reaps orphaned children. Process-group cleanup covers members of that group. Per-candidate adversarial isolation and hardened public hosting remain outside the evidence. The restricted benchmark container provided a separate boundary for host access and resource usage. [Linux wait API](https://man7.org/linux/man-pages/man2/wait.2.html) · [Linux signaling API](https://man7.org/linux/man-pages/man2/kill.2.html) · [Docker resource limits](https://docs.docker.com/engine/containers/resource_constraints/)
+
+### Standalone verification results
+
+The four cold runs all completed 120 queries with **12 workers**. The Linux image used CPython 3.11.18, MTEB 2.21.0, Torch 2.15.0+cpu, NumPy 2.4.6 and Sentence Transformers 6.3.0. The records bind the payload and verifier SHA-256 to the actual executions. The Windows comparison used the older Step 5 implementation, CPython 3.13.13 and a different OS/runtime resource envelope. Its memory figures describe the parent working set. The Linux container peaks include the parent, child interpreters and cgroup-charged file memory.
+
+| Metric (R1 / R2) | Windows K50 | Windows K200 | Linux K50 | Linux K200 |
+|---|---:|---:|---:|---:|
+| Mean (s/query) | 1.391 / 1.608 | 4.554 / 5.709 | 0.691 / 0.682 | 1.554 / 1.586 |
+| P50 (s) | 1.338 / 1.574 | 4.376 / 5.596 | 0.652 / 0.630 | 1.536 / 1.599 |
+| P95 (s) | 1.986 / 2.365 | 6.217 / 7.716 | 1.204 / 1.194 | 2.213 / 2.197 |
+| Candidate launches | 6,000 / 6,000 | 24,000 / 24,000 | 6,000 / 6,000 | 24,000 / 24,000 |
+| Timeouts | 67 / 75 | 283 / 296 | 73 / 70 | 279 / 289 |
+| Capture, launch or cleanup errors | 7 / 7 | 58 / 57 | 0 / 0 | 0 / 0 |
+| Query aborts | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| Peak parent RSS (MiB) | 669 / 669 | 669 / 669 | 673 / 666 | 724 / 701 |
+| Peak container memory (MiB) | — | — | 1,101 / 1,269 | 1,344 / 1,383 |
+
+On Linux, K50 P90/max were 1.185/1.262 s and 1.170/1.270 s. K200 P90/max were 2.100/2.609 s and 2.115/2.560 s. Timed query sums were 82.95/81.80 s for K50 and 186.51/190.37 s for K200. Total loop wall times, including evidence recording, were 83.16/82.00 s and 186.79/190.63 s respectively. K50 had 33 passes in each run, with 5,894/5,897 failures. K200 had 95 passes in each run, with 23,626/23,616 failures. Each run wrote 120 complete checkpoint records from a fresh namespace. Fixed-depth checkpoint recovery, including interrupted lines, passed in the regression suite. Every query belongs to the complete-case denominator. [Per-run measurements and comparisons](../artifacts/phase_b/comparison.json)
+
+Across both Linux repeats, the 60,000 ordered candidate verdicts matched either Windows archive for promotion and final order. All jointly observed return codes matched. The four paired timeout counts against Windows repeat 1 were 18/96 for Linux K50/K200 R1 and 13/96 for R2. Against Windows repeat 2 they were 24/103 and 19/107. Linux repeat-to-repeat timeout states changed on 11 K50 and 44 K200 pairs, with zero verdict or order changes. The historical q2286/d843 case timed out normally in both Linux K200 runs at 1.068 and 1.080 s, without a cleanup error. There were no OOM kills, and each container finished with its original PID count.
+
+**The performance gate FAILED.** Mean K200/K50 was **2.25× and 2.33×**. P95 ratios were **1.84× and 1.84×**. Linux sped up historical K50 by **2.01×/2.36×** and K200 by **2.93×/3.60×** on mean latency. Linux throughput was **1.45/1.47 q/s** for K50 and **0.64/0.63 q/s** for K200. Amortized wall time per attempted candidate fell from 13.83/13.63 ms at K50 to 7.77/7.93 ms at K200. Container CPU utilization rose from about 35–36% to 65–67% of the 12-CPU quota. Reaped child CPU time rose from 340.5/324.0 s to 1,398.1/1,456.9 s. The roughly fourfold growth in child CPU work with roughly 2.3× wall latency is consistent with better overlap at greater depth. It still missed the 2× target in both repeats. The serial no-op launch path measured 15.26 ms mean, 13.96 ms median and 25.07 ms P95. It includes process startup, pipe handling and group cleanup. Per-candidate launch timing during the panel also includes application work and timeout waits. These observations show material subprocess overhead and improved CPU occupancy at K200. They do not apportion kernel launch, scheduling and pipe costs individually.
+
+Keep K200 opt-in. No default or ranking policy changed. No ADAPT run, held-out evaluation, publication or deployment took place.
+
+### Full retrieval memory
+
+The separate q2103 check loaded E5-base-v2 at revision `f52bf8ec8c7124536f0efb74aca902b2995e5bcd` and searched all 8,765 candidate documents. Each depth encoded the training query and reused every document embedding. The supplied cache holds one vector per MTEB-formatted content key. A first run exposed duplicate keys in the research export. A subsequent raw-text cache caused unexpected document re-encoding and was stopped. The final export uses the existing MTEB title and body formatter and rejects any document cache miss. Neither preflight affected the latency runs. [Input manifest](../artifacts/phase_b/memory_inputs.json) · [Deduplication preflight](../artifacts/phase_b/memory_K50_preflight.stderr.txt) · [Formatting preflight](../artifacts/phase_b/memory_K50_raw_format.stderr.txt)
+
+| Phase peak (MiB) | K50 parent RSS | K200 parent RSS | K50 container charge | K200 container charge |
+|---|---:|---:|---:|---:|
+| Input and imports resident | 632 | 632 | 494 | 488 |
+| Model load | 661 | 661 | 513 | 514 |
+| Cache load | 688 | 689 | 540 | 542 |
+| Query and retrieval | 1,181 | 1,178 | 1,052 | 1,049 |
+| Verification | 1,105 | 1,105 | 1,006 | 1,185 |
+| Whole-container kernel peak | — | — | 1,052 | 1,188 |
+
+The phase figures are sampled peaks. The final row comes from the kernel. Parent RSS includes shared resident pages even when cgroups charge those pages elsewhere. These are single-query, warm-document-cache measurements. They do not bound cold indexing, arbitrary candidate workloads, or concurrent requests. [K50 memory observations](../artifacts/phase_b/memory_K50.txt) · [K200 memory observations](../artifacts/phase_b/memory_K200.txt)
+
+### Validation and reproduction
+
+Both suites exited 0. Windows reported 63 tests with two Linux-only skips. Docker Linux reported 63 tests with 17 Windows-only skips. The applicable Linux descendant and cleanup tests, fixed-depth checkpoint tests, and Windows regression tests passed. Compilation covered 61 Python files. SVG parsing, Docker context checks and `git diff --check` passed. Hashes matched all five frozen inputs and all 42 checked Step 3, Step 4 and Step 5 files. The frozen results remain **19.96 NDCG@10 / 19.05 MRR@10**. The measured image and host analysis script have different hashes because archive comparison was extended after the image was built. The verifier-source and panel hashes matched in all four runs. [Checks and hashes](../artifacts/phase_b/integrity.json) · [Linux tests](../artifacts/phase_b/linux_regression.txt) · [Windows tests](../artifacts/phase_b/windows_regression.txt)
+
+Reproduce in a fresh checkout with the pinned Hugging Face inputs already cached. Keep the evidence destination empty. The launch driver creates fresh containers and scratch checkpoints. The memory workflow requires the cached model and mounts only its staged, read-only inputs.
+
+```powershell
+docker --context desktop-linux build -t ctrlfind:phase-b-local .
+.venv/Scripts/python.exe -B -X utf8 artifacts/phase_b/run_docker.py build
+.venv/Scripts/python.exe -B -X utf8 artifacts/phase_b.py prepare artifacts/phase_b_local/panel.json.gz > artifacts/phase_b/panel.json
+.venv/Scripts/python.exe -B -X utf8 artifacts/phase_b/run_docker.py validate
+.venv/Scripts/python.exe -B -X utf8 artifacts/phase_b/run_docker.py run
+.venv/Scripts/python.exe -B -X utf8 artifacts/phase_b.py compare artifacts/phase_b > artifacts/phase_b/comparison.json
+.venv/Scripts/python.exe -B -X utf8 artifacts/phase_b/memory.py artifacts/phase_b_local/memory > artifacts/phase_b/memory_inputs.json
+.venv/Scripts/python.exe -B -X utf8 artifacts/phase_b/run_docker.py memory
+```

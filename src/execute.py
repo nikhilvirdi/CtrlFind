@@ -11,9 +11,11 @@ from __future__ import annotations
 
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from enum import Enum
 import logging
@@ -71,14 +73,63 @@ def _trim_line_ends(output: str) -> str:
     return "\n".join(line.rstrip(" \t") for line in output.split("\n"))
 
 
+class VerificationInfrastructureError(RuntimeError):
+    """Execution failed in a way that cannot safely be ignored by the batch."""
+
+
+class _LinuxCandidate(subprocess.Popen):
+    """Keep the group leader's PID reserved until the group has been signaled."""
+
+    _group_stopped = False
+
+    def stop_group(self):
+        if self._group_stopped:
+            return
+        try:
+            os.killpg(self.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        except OSError as exc:
+            raise VerificationInfrastructureError("Linux candidate group termination failed") from exc
+        self._group_stopped = True
+
+    def wait(self, timeout=None):
+        if self.returncode is None and not self._group_stopped:
+            end = None if timeout is None else time.monotonic() + timeout
+            delay = 0.001
+            while os.waitid(os.P_PID, self.pid, os.WEXITED | os.WNOWAIT | os.WNOHANG) is None:
+                if end is not None:
+                    remaining = end - time.monotonic()
+                    if remaining <= 0:
+                        raise subprocess.TimeoutExpired(self.args, timeout)
+                    time.sleep(min(delay, remaining))
+                else:
+                    time.sleep(delay)
+                delay = min(0.05, delay * 2)
+            self.stop_group()
+        return super().wait(timeout=timeout)
+
+
 def _run_candidate(args, *, input, timeout, cwd):
     if os.name == "nt":
         return _windows_job.run(args, input=input, timeout=timeout, cwd=cwd)
-    return subprocess.run(args, input=input, capture_output=True, text=True, timeout=timeout, cwd=cwd)
-
-
-class VerificationInfrastructureError(RuntimeError):
-    """Execution failed in a way that cannot safely be ignored by the batch."""
+    if sys.platform != "linux":
+        return subprocess.run(args, input=input, capture_output=True, text=True, timeout=timeout, cwd=cwd)
+    candidate = _LinuxCandidate(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, cwd=cwd, start_new_session=True)
+    try:
+        stdout, stderr = candidate.communicate(input=input, timeout=timeout)
+        return subprocess.CompletedProcess(args, candidate.returncode, stdout, stderr)
+    finally:
+        try:
+            candidate.stop_group()
+            candidate.wait(timeout=1)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise VerificationInfrastructureError("Linux candidate cleanup could not be confirmed") from exc
+        finally:
+            candidate.stdin.close()
+            candidate.stdout.close()
+            candidate.stderr.close()
 
 
 class VerificationOutcome(str, Enum):
@@ -159,7 +210,7 @@ def verify(
                 run = lambda code: run_snippet(code, inp + "\n", timeout)
             outs = list(pool.map(run, codes))
         except BaseException:
-            if os.name == "nt":
+            if os.name == "nt" or sys.platform == "linux":
                 pool.shutdown(wait=True, cancel_futures=True)
             raise
     trim = allow_trailing_padding and all(_INTEGER_ROW.fullmatch(line) for line in exp.split("\n"))

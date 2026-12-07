@@ -315,7 +315,8 @@ else:
 
 class CandidateIsolationTests(unittest.TestCase):
     def test_non_windows_dispatch_preserves_stock_subprocess_options(self):
-        with patch.object(execute, "os", SimpleNamespace(name="posix")), patch("subprocess.run") as run:
+        with (patch.object(execute, "os", SimpleNamespace(name="posix")),
+              patch.object(sys, "platform", "darwin"), patch("subprocess.run") as run):
             result = execute._run_candidate(["python", "solution.py"], input="case\n", timeout=1, cwd="temp")
             self.assertIs(result, run.return_value)
             run.assert_called_once_with(["python", "solution.py"], input="case\n", timeout=1, cwd="temp",
@@ -343,17 +344,18 @@ print('ok')
         self.assertEqual(execute.verify([mutates, checks], ("", "ok"), workers=1), [True, True])
 
     def test_cancelled_batch_shuts_down_pending_futures(self):
-        for platform in ("nt", "posix"):
+        for platform, os_name in (("win32", "nt"), ("linux", "posix"), ("darwin", "posix")):
             with (
                 self.subTest(platform=platform),
-                patch.object(execute, "os", SimpleNamespace(name=platform)),
+                patch.object(execute, "os", SimpleNamespace(name=os_name)),
+                patch.object(sys, "platform", platform),
                 patch("src.execute.ThreadPoolExecutor") as executor,
             ):
                 pool = executor.return_value.__enter__.return_value
                 pool.map.side_effect = KeyboardInterrupt
                 with self.assertRaises(KeyboardInterrupt):
                     execute.verify(["pass"], ("", ""), workers=1)
-                if platform == "nt":
+                if platform in ("win32", "linux"):
                     pool.shutdown.assert_called_once_with(wait=True, cancel_futures=True)
                 else:
                     pool.shutdown.assert_not_called()

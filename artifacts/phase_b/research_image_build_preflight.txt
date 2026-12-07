@@ -1,0 +1,143 @@
+#0 building with "desktop-linux" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile:
+#1 transferring dockerfile: 323B 0.0s done
+#1 DONE 0.4s
+
+#2 [internal] load metadata for docker.io/library/ctrlfind:phase-b-local
+#2 DONE 0.3s
+
+#3 [internal] load .dockerignore
+#3 transferring context:
+#3 transferring context: 2B 0.0s done
+#3 DONE 0.3s
+
+#4 [1/6] FROM docker.io/library/ctrlfind:phase-b-local@sha256:e8a31ad046a25a4557b929c4005393d05bf44fe3112f6c0780b9b253917a7d84
+#4 resolve docker.io/library/ctrlfind:phase-b-local@sha256:e8a31ad046a25a4557b929c4005393d05bf44fe3112f6c0780b9b253917a7d84
+#4 resolve docker.io/library/ctrlfind:phase-b-local@sha256:e8a31ad046a25a4557b929c4005393d05bf44fe3112f6c0780b9b253917a7d84 0.3s done
+#4 ...
+
+#5 [internal] load build context
+#5 transferring context: 104.48kB 0.1s done
+#5 DONE 0.8s
+
+#4 [1/6] FROM docker.io/library/ctrlfind:phase-b-local@sha256:e8a31ad046a25a4557b929c4005393d05bf44fe3112f6c0780b9b253917a7d84
+#4 DONE 1.8s
+
+#6 [2/6] RUN python -m pip install --no-cache-dir mteb==2.21.0
+#6 3.449 Collecting mteb==2.21.0
+#6 3.542   Downloading mteb-2.21.0-py3-none-any.whl.metadata (22 kB)
+#6 3.841 Requirement already satisfied: datasets>=2.19.0 in /usr/local/lib/python3.11/site-packages (from mteb==2.21.0) (5.2.0)
+#6 3.849 Requirement already satisfied: numpy<3.0.0,>=1.23.0 in /usr/local/lib/python3.11/site-packages (from mteb==2.21.0) (2.4.6)
+#6 3.910 Collecting requests>=2.26.0 (from mteb==2.21.0)
+#6 3.934   Downloading requests-2.34.2-py3-none-any.whl.metadata (4.8 kB)
+#6 3.946 Requirement already satisfied: scikit-learn>=1.4.0 in /usr/local/lib/python3.11/site-packages (from mteb==2.21.0) (1.9.1)
+#6 3.953 Requirement already satisfied: scipy>=1.14.0 in /usr/local/lib/python3.11/site-packages (from mteb==2.21.0) (1.17.1)
+#6 3.956 Requirement already satisfied: sentence_transformers>=3.0.0 in /usr/local/lib/python3.11/site-packages (from mteb==2.21.0) (6.3.0)
+#6 3.961 Requirement already satisfied: transformers<6.0.0,>=4.40.0 in /usr/local/lib/python3.11/site-packages (from mteb==2.21.0) (5.24.1)
+#6 3.962 Requirement already satisfied: typing-extensions>=4.5.0 in /usr/local/lib/python3.11/site-packages (from mteb==2.21.0) (4.16.0)
+#6 3.964 Requirement already satisfied: torch>=2.0.0 in /usr/local/lib/python3.11/site-packages (from mteb==2.21.0) (2.15.0+cpu)
+#6 3.967 Requirement already satisfied: tqdm>1.0.0 in /usr/local/lib/python3.11/site-packages (from mteb==2.21.0) (4.70.1)
+#6 3.969 Requirement already satisfied: rich>=13.0.0 in /usr/local/lib/python3.11/site-packages (from mteb==2.21.0) (15.0.0)
+#6 4.056 Collecting pytrec-eval-terrier>=0.5.6 (from mteb==2.21.0)
+#6 4.279   Downloading pytrec_eval_terrier-0.5.11-cp311-cp311-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl.metadata (1.1 kB)
+#6 4.291 Requirement already satisfied: pydantic>=2.11.0 in /usr/local/lib/python3.11/site-packages (from mteb==2.21.0) (2.14.4)
+#6 4.622 Collecting polars>=1.0.0 (from mteb==2.21.0)
+#6 4.757   Downloading polars-2.2.0-py3-none-any.whl.metadata (12 kB)
+#6 4.956 Requirement already satisfied: filelock in /usr/local/lib/python3.11/site-packages (from datasets>=2.19.0->mteb==2.21.0) (4.2.4)
+#6 4.958 Requirement already satisfied: pyarrow>=24.0.0 in /usr/local/lib/python3.11/site-packages (from datasets>=2.19.0->mteb==2.21.0) (26.0.1)
+#6 4.960 Requirement already satisfied: dill<0.4.2,>=0.3.0 in /usr/local/lib/python3.11/site-packages (from datasets>=2.19.0->mteb==2.21.0) (0.4.1)
+#6 4.962 Requirement already satisfied: pandas in /usr/local/lib/python3.11/site-packages (from datasets>=2.19.0->mteb==2.21.0) (3.1.1)
+#6 4.973 Requirement already satisfied: xxhash in /usr/local/lib/python3.11/site-packages (from datasets>=2.19.0->mteb==2.21.0) (4.1.0)
+#6 4.975 Requirement already satisfied: multiprocess<0.70.20 in /usr/local/lib/python3.11/site-packages (from datasets>=2.19.0->mteb==2.21.0) (0.70.19)
+#6 4.977 Requirement already satisfied: fsspec<=2026.9.0,>=2023.1.0 in /usr/local/lib/python3.11/site-packages (from datasets>=2.19.0->mteb==2.21.0) (2026.9.0)
+#6 4.980 Requirement already satisfied: huggingface-hub<3.0,>=1.31.0 in /usr/local/lib/python3.11/site-packages (from datasets>=2.19.0->mteb==2.21.0) (2.5.0)
+#6 4.982 Requirement already satisfied: packaging in /usr/local/lib/python3.11/site-packages (from datasets>=2.19.0->mteb==2.21.0) (26.4)
+#6 4.984 Requirement already satisfied: pyyaml>=5.1 in /usr/local/lib/python3.11/site-packages (from datasets>=2.19.0->mteb==2.21.0) (6.0.4)
+#6 5.080 Collecting polars-runtime-32==2.2.0 (from polars>=1.0.0->mteb==2.21.0)
+#6 5.118   Downloading polars_runtime_32-2.2.0-cp311-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl.metadata (1.5 kB)
+#6 5.129 Requirement already satisfied: annotated-types>=0.6.0 in /usr/local/lib/python3.11/site-packages (from pydantic>=2.11.0->mteb==2.21.0) (0.8.0)
+#6 5.130 Requirement already satisfied: pydantic-core==2.50.5 in /usr/local/lib/python3.11/site-packages (from pydantic>=2.11.0->mteb==2.21.0) (2.50.5)
+#6 5.132 Requirement already satisfied: typing-inspection>=0.4.4 in /usr/local/lib/python3.11/site-packages (from pydantic>=2.11.0->mteb==2.21.0) (0.4.5)
+#6 5.372 Collecting charset_normalizer<4,>=2 (from requests>=2.26.0->mteb==2.21.0)
+#6 5.425   Downloading charset_normalizer-3.5.3-cp311-cp311-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl.metadata (43 kB)
+#6 5.429      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 43.3/43.3 kB 54.4 MB/s eta 0:00:00
+#6 5.434 Requirement already satisfied: idna<4,>=2.5 in /usr/local/lib/python3.11/site-packages (from requests>=2.26.0->mteb==2.21.0) (3.20)
+#6 5.497 Collecting urllib3<3,>=1.26 (from requests>=2.26.0->mteb==2.21.0)
+#6 5.525   Downloading urllib3-2.8.0-py3-none-any.whl.metadata (7.4 kB)
+#6 5.528 Requirement already satisfied: certifi>=2023.5.7 in /usr/local/lib/python3.11/site-packages (from requests>=2.26.0->mteb==2.21.0) (2026.11.20)
+#6 5.534 Requirement already satisfied: markdown-it-py>=2.2.0 in /usr/local/lib/python3.11/site-packages (from rich>=13.0.0->mteb==2.21.0) (4.3.0)
+#6 5.536 Requirement already satisfied: pygments<3.0.0,>=2.13.0 in /usr/local/lib/python3.11/site-packages (from rich>=13.0.0->mteb==2.21.0) (2.21.0)
+#6 5.547 Requirement already satisfied: joblib>=1.4.0 in /usr/local/lib/python3.11/site-packages (from scikit-learn>=1.4.0->mteb==2.21.0) (1.6.0)
+#6 5.549 Requirement already satisfied: narwhals>=2.0.1 in /usr/local/lib/python3.11/site-packages (from scikit-learn>=1.4.0->mteb==2.21.0) (2.29.0)
+#6 5.551 Requirement already satisfied: threadpoolctl>=3.5.0 in /usr/local/lib/python3.11/site-packages (from scikit-learn>=1.4.0->mteb==2.21.0) (3.8.0)
+#6 5.623 Requirement already satisfied: tokenizers>=0.19 in /usr/local/lib/python3.11/site-packages (from sentence_transformers>=3.0.0->mteb==2.21.0) (0.23.3)
+#6 5.637 Requirement already satisfied: setuptools>=77.0.3 in /usr/local/lib/python3.11/site-packages (from torch>=2.0.0->mteb==2.21.0) (79.0.1)
+#6 5.640 Requirement already satisfied: sympy>=1.13.3 in /usr/local/lib/python3.11/site-packages (from torch>=2.0.0->mteb==2.21.0) (1.14.0)
+#6 5.644 Requirement already satisfied: networkx>=2.5.1 in /usr/local/lib/python3.11/site-packages (from torch>=2.0.0->mteb==2.21.0) (3.6.1)
+#6 5.645 Requirement already satisfied: jinja2 in /usr/local/lib/python3.11/site-packages (from torch>=2.0.0->mteb==2.21.0) (3.1.6)
+#6 5.804 Requirement already satisfied: regex>=2025.10.22 in /usr/local/lib/python3.11/site-packages (from transformers<6.0.0,>=4.40.0->mteb==2.21.0) (2026.11.25)
+#6 5.811 Requirement already satisfied: typer in /usr/local/lib/python3.11/site-packages (from transformers<6.0.0,>=4.40.0->mteb==2.21.0) (0.29.3)
+#6 5.815 Requirement already satisfied: safetensors>=0.8.0 in /usr/local/lib/python3.11/site-packages (from transformers<6.0.0,>=4.40.0->mteb==2.21.0) (0.8.0)
+#6 5.948 Requirement already satisfied: click<9.0.0,>=8.4.2 in /usr/local/lib/python3.11/site-packages (from huggingface-hub<3.0,>=1.31.0->datasets>=2.19.0->mteb==2.21.0) (8.5.1)
+#6 5.953 Requirement already satisfied: hf-xet<2.0.0,>=1.6.0 in /usr/local/lib/python3.11/site-packages (from huggingface-hub<3.0,>=1.31.0->datasets>=2.19.0->mteb==2.21.0) (1.8.0)
+#6 5.955 Requirement already satisfied: httpx2<3,>=2.0.0 in /usr/local/lib/python3.11/site-packages (from huggingface-hub<3.0,>=1.31.0->datasets>=2.19.0->mteb==2.21.0) (2.16.2)
+#6 5.983 Requirement already satisfied: cloudpickle>=3.0 in /usr/local/lib/python3.11/site-packages (from joblib>=1.4.0->scikit-learn>=1.4.0->mteb==2.21.0) (3.1.3)
+#6 6.001 Requirement already satisfied: mdurl~=0.1 in /usr/local/lib/python3.11/site-packages (from markdown-it-py>=2.2.0->rich>=13.0.0->mteb==2.21.0) (0.1.2)
+#6 6.142 Requirement already satisfied: mpmath<1.4,>=1.1.0 in /usr/local/lib/python3.11/site-packages (from sympy>=1.13.3->torch>=2.0.0->mteb==2.21.0) (1.3.0)
+#6 6.190 Requirement already satisfied: MarkupSafe>=2.0 in /usr/local/lib/python3.11/site-packages (from jinja2->torch>=2.0.0->mteb==2.21.0) (3.0.3)
+#6 6.245 Requirement already satisfied: python-dateutil>=2.9.0 in /usr/local/lib/python3.11/site-packages (from pandas->datasets>=2.19.0->mteb==2.21.0) (4.0.0)
+#6 6.261 Requirement already satisfied: shellingham>=1.3.0 in /usr/local/lib/python3.11/site-packages (from typer->transformers<6.0.0,>=4.40.0->mteb==2.21.0) (1.5.4)
+#6 6.265 Requirement already satisfied: annotated-doc>=0.0.2 in /usr/local/lib/python3.11/site-packages (from typer->transformers<6.0.0,>=4.40.0->mteb==2.21.0) (0.0.7)
+#6 6.320 Requirement already satisfied: anyio>=4.10 in /usr/local/lib/python3.11/site-packages (from httpx2<3,>=2.0.0->huggingface-hub<3.0,>=1.31.0->datasets>=2.19.0->mteb==2.21.0) (4.16.0)
+#6 6.328 Requirement already satisfied: httpcore2==2.16.2 in /usr/local/lib/python3.11/site-packages (from httpx2<3,>=2.0.0->huggingface-hub<3.0,>=1.31.0->datasets>=2.19.0->mteb==2.21.0) (2.16.2)
+#6 6.331 Requirement already satisfied: truststore>=0.10 in /usr/local/lib/python3.11/site-packages (from httpx2<3,>=2.0.0->huggingface-hub<3.0,>=1.31.0->datasets>=2.19.0->mteb==2.21.0) (0.10.5)
+#6 6.345 Requirement already satisfied: h11>=0.16 in /usr/local/lib/python3.11/site-packages (from httpcore2==2.16.2->httpx2<3,>=2.0.0->huggingface-hub<3.0,>=1.31.0->datasets>=2.19.0->mteb==2.21.0) (0.16.0)
+#6 6.379 Requirement already satisfied: tzdata in /usr/local/lib/python3.11/site-packages (from python-dateutil>=2.9.0->pandas->datasets>=2.19.0->mteb==2.21.0) (2026.6)
+#6 6.453 Downloading mteb-2.21.0-py3-none-any.whl (6.6 MB)
+#6 7.127    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 6.6/6.6 MB 9.8 MB/s eta 0:00:00
+#6 7.154 Downloading polars-2.2.0-py3-none-any.whl (1.0 MB)
+#6 7.213    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 1.0/1.0 MB 20.6 MB/s eta 0:00:00
+#6 7.280 Downloading polars_runtime_32-2.2.0-cp311-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl (52.1 MB)
+#6 9.800    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 52.1/52.1 MB 20.4 MB/s eta 0:00:00
+#6 10.02 Downloading pytrec_eval_terrier-0.5.11-cp311-cp311-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl (304 kB)
+#6 10.05    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 304.0/304.0 kB 9.0 MB/s eta 0:00:00
+#6 10.08 Downloading requests-2.34.2-py3-none-any.whl (73 kB)
+#6 10.10    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 73.1/73.1 kB 4.0 MB/s eta 0:00:00
+#6 10.12 Downloading charset_normalizer-3.5.3-cp311-cp311-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl (263 kB)
+#6 10.15    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 263.4/263.4 kB 11.3 MB/s eta 0:00:00
+#6 10.18 Downloading urllib3-2.8.0-py3-none-any.whl (135 kB)
+#6 10.19    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 135.7/135.7 kB 19.6 MB/s eta 0:00:00
+#6 11.15 Installing collected packages: urllib3, polars-runtime-32, charset_normalizer, requests, pytrec-eval-terrier, polars, mteb
+#6 16.80 Successfully installed charset_normalizer-3.5.3 mteb-2.21.0 polars-2.2.0 polars-runtime-32-2.2.0 pytrec-eval-terrier-0.5.11 requests-2.34.2 urllib3-2.8.0
+#6 16.80 WARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system package manager. It is recommended to use a virtual environment instead: https://pip.pypa.io/warnings/venv
+#6 17.03 
+#6 17.03 [notice] A new release of pip is available: 24.0 -> 26.3
+#6 17.03 [notice] To update, run: pip install --upgrade pip
+#6 DONE 17.6s
+
+#7 [3/6] COPY src/execute.py src/mteb_wrappers.py /app/src/
+#7 DONE 0.1s
+
+#8 [4/6] COPY evaluate.py evaluate_versions.py /app/
+#8 DONE 0.0s
+
+#9 [5/6] COPY tests/ /app/tests/
+#9 DONE 0.0s
+
+#10 [6/6] COPY artifacts/query_example_preprocessing.py artifacts/phase_b.py /app/artifacts/
+#10 DONE 0.1s
+
+#11 exporting to image
+#11 exporting layers
+#11 exporting layers 9.0s done
+#11 exporting manifest sha256:cafd043ac8471d74525f22f5835d0e4c137ca187452c952026a8890227056195 0.0s done
+#11 exporting config sha256:62986c6e5c932046c73464ee3b5093f5e2ac88a7e38adbe6ff19619587ba3499 0.1s done
+#11 exporting attestation manifest sha256:6f60883747f9fcadb47f91b37b83076352b5555e27d265d910fff3fe22c7c7f9
+#11 exporting attestation manifest sha256:6f60883747f9fcadb47f91b37b83076352b5555e27d265d910fff3fe22c7c7f9 0.0s done
+#11 exporting manifest list sha256:a40593f0e844d9c394cb0134aba133243d2b2826816c2e46a6f565d1df556e71 0.0s done
+#11 naming to docker.io/library/ctrlfind:phase-b-research done
+#11 unpacking to docker.io/library/ctrlfind:phase-b-research
+#11 unpacking to docker.io/library/ctrlfind:phase-b-research 16.7s done
+#11 DONE 26.0s

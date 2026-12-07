@@ -1,0 +1,18 @@
+Loading weights:   0%|          | 0/199 [00:00<?, ?it/s]Loading weights:  34%|███▍      | 68/199 [00:00<00:00, 677.28it/s]Loading weights:  68%|██████▊   | 136/199 [00:00<00:00, 649.19it/s]Loading weights: 100%|██████████| 199/199 [00:00<00:00, 942.11it/s]
+Traceback (most recent call last):
+  File "<stdin>", line 141, in <module>
+  File "<stdin>", line 126, in measure
+  File "/app/src/mteb_wrappers.py", line 110, in search
+    results = super().search(queries, **kw)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.11/site-packages/mteb/models/search_wrappers.py", line 133, in search
+    query_embeddings = self.model.encode(
+                       ^^^^^^^^^^^^^^^^^^
+  File "/app/src/mteb_wrappers.py", line 56, in encode
+    self.e5.save()
+  File "/app/src/encoder.py", line 47, in save
+    self.cache.save()
+  File "/app/src/cache.py", line 75, in save
+    keys[i] = k
+    ~~~~^^^
+IndexError: index 8755 is out of bounds for axis 0 with size 8755

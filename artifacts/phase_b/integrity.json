@@ -1,0 +1,23 @@
+{
+  "baseline_commit": "bcd22ca",
+  "frozen_counts": {
+    "frozen": 5,
+    "step3_v3": 13,
+    "step4": 8,
+    "step5": 21
+  },
+  "frozen_scores": [
+    19.96,
+    19.05
+  ],
+  "python_files_compiled": 61,
+  "static_context_files": 16,
+  "git_diff_check": 0,
+  "suite_exit_status": {
+    "windows": 0,
+    "docker_linux": 0
+  },
+  "benchmark_script_used_for_run_sha256": "2a693f09cf8e9981e111083645f1f7c3e2bfce3db2bf7f7b13fc3bd95f91f534",
+  "current_benchmark_script_sha256": "9679f7e00b9e35968fd4abc519be55b3bc16fc4c26b50295f14fa20e5caff459",
+  "verification_source_sha256": "142cba0b0b14384e9b797401b2c08c5490362f800f9fb025bad7eabf2868e04c"
+}

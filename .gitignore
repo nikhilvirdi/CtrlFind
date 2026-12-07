@@ -15,6 +15,7 @@ __pycache__/
 artifacts/exec_results_live.jsonl
 artifacts/exec_results_live.adapt.jsonl
 /artifacts/evaluation_runs/
+/artifacts/phase_b_local/
 
 # Large local caches
 artifacts/emb_cache.npz
