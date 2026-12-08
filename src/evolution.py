@@ -29,20 +29,21 @@ class Entry:
 
 
 class History:
-    def __init__(self, store: VersionStore, e5):
+    def __init__(self, store: VersionStore, e5, *, snapshot=None):
         t0 = time.perf_counter()
-        self.names = store.names()
+        versions, objects = store.snapshots() if snapshot is None else snapshot
+        self.names = list(versions)
         self.entries: list[Entry] = []
         index: dict[tuple[str, str], int] = {}
         self.rows: dict[str, np.ndarray] = {}
 
         for name in self.names:
             rows = []
-            for d, h in sorted(store.manifest(name).items()):
+            for d, h in sorted(versions[name].items()):
                 key = (d, h)
                 if key not in index:
                     index[key] = len(self.entries)
-                    self.entries.append(Entry(d, store.text(h)))
+                    self.entries.append(Entry(d, objects[h]))
                 self.entries[index[key]].versions.append(name)
                 rows.append(index[key])
             self.rows[name] = np.array(rows, dtype=int)

@@ -23,6 +23,7 @@ from mteb.models.search_wrappers import SearchEncoderWrapper
 from mteb.types import PromptType
 
 from . import execute
+from .bounded_io import CANDIDATE_OUTPUT_LIMITS
 from .cache import DEFAULT_IDENTITY
 from .ranking import passers_first, similarity_order
 from .config import ADAPT_DEFAULT, ADAPT_LIMIT, DEFAULT_K, EXEC_TIMEOUT
@@ -117,13 +118,14 @@ class VerificationSession:
         self.k, self.adapt, self.timeout = k, adapt, timeout
         self.verifier = verify if verifier is None else verifier
         runner = Path(execute.__file__)
-        sources = [runner, Path(__file__)]
+        sources = [runner, Path(__file__), runner.with_name("bounded_io.py")]
         if os.name == "nt":
             sources.append(runner.with_name("_windows_job.py"))
         self.settings_key = _digest({
             "schema": CHECKPOINT_SCHEMA, "protocol": protocol_id,
             "policy": "adaptive" if adapt else "fixed", "depth": k, "timeout": timeout,
             "workers": self.workers, "platform": sys.platform, "python": sys.version,
+            "output_limits": [CANDIDATE_OUTPUT_LIMITS.stdout, CANDIDATE_OUTPUT_LIMITS.stderr],
             "executable": sys.executable, "encoding": locale.getpreferredencoding(False),
             "utf8_mode": sys.flags.utf8_mode, "environment": _digest(dict(os.environ)),
             "source": {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sources},
@@ -207,7 +209,7 @@ class VerificationSession:
                                            candidates[:len(outcomes)], outcomes)
                 if VerificationOutcome.PASS in observed:
                     break
-            if VerificationOutcome.TIMEOUT not in outcomes:
+            if all(result in (VerificationOutcome.PASS, VerificationOutcome.FAIL) for result in outcomes):
                 self._save(key, qid, candidates[:len(outcomes)], outcomes)
         attempted = candidates[:len(outcomes)]
         passed = {did for did, result in zip(attempted, outcomes) if result is VerificationOutcome.PASS}

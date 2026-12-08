@@ -19,3 +19,4 @@
 /artifacts/embedding_research/** -text whitespace=cr-at-eol
 /artifacts/embedding_research/*.txt whitespace=cr-at-eol,-blank-at-eol
 /artifacts/embedding_research/results.md whitespace=cr-at-eol,-blank-at-eof
+/debian-security.lock text eol=lf

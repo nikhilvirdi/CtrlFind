@@ -6,13 +6,14 @@ import hashlib
 import json
 from pathlib import Path
 import re
-from tempfile import NamedTemporaryFile
+from threading import RLock
 from typing import Callable, Sequence
 from zipfile import BadZipFile
 
 import numpy as np
 
 from .config import DOC_PREFIX, MAX_SEQ_LEN, MODEL_NAME, QUERY_PREFIX
+from .state_io import atomic_output, exclusive_writer
 
 
 MODEL_REVISION = "f52bf8ec8c7124536f0efb74aca902b2995e5bcd"
@@ -78,9 +79,22 @@ class EmbeddingCache:
         self._namespace = identity.fingerprint
         self._index: dict[str, int] = {}
         self._vecs: list[np.ndarray] = []
+        self._lock = RLock()
         self.dirty = False
-        if self.path.exists():
+        self._generation = self._disk_generation()
+        if self._generation is not None:
             self._load()
+            if self._disk_generation() != self._generation:
+                raise RuntimeError("Embedding cache changed during load. Reopen it and retry")
+
+    def _disk_generation(self):
+        if self.path.is_symlink():
+            raise ValueError("Embedding cache cannot be a symlink")
+        try:
+            info = self.path.stat()
+        except FileNotFoundError:
+            return None
+        return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
 
     def _check_vectors(self, vectors: np.ndarray, count: int) -> None:
         if vectors.shape != (count, self.identity.dimensions) or vectors.dtype != self.identity.dtype:
@@ -125,27 +139,28 @@ class EmbeddingCache:
         self, texts: Sequence[str], encode_fn: Callable[[list[str]], np.ndarray]
     ) -> tuple[np.ndarray, int]:
         """Return vectors in request order, encoding each distinct missing text once."""
-        keys = [text_key(self._namespace, text) for text in texts]
-        missing = {key: text for key, text in zip(keys, texts) if key not in self._index}
-        if missing:
-            vectors = np.asarray(encode_fn(list(missing.values())))
-            self._check_vectors(vectors, len(missing))
-            start = len(self._index)
-            self._index.update((key, i) for i, key in enumerate(missing, start))
-            self._vecs.append(vectors)
-            self.dirty = True
-        return self._matrix()[[self._index[key] for key in keys]], len(missing)
+        with self._lock:
+            keys = [text_key(self._namespace, text) for text in texts]
+            missing = {key: text for key, text in zip(keys, texts) if key not in self._index}
+            if missing:
+                vectors = np.asarray(encode_fn(list(missing.values())))
+                self._check_vectors(vectors, len(missing))
+                start = len(self._index)
+                self._index.update((key, i) for i, key in enumerate(missing, start))
+                self._vecs.append(vectors)
+                self.dirty = True
+            return self._matrix()[[self._index[key] for key in keys]], len(missing)
 
     def save(self) -> None:
-        if not self.dirty:
-            return
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with NamedTemporaryFile(dir=self.path.parent, suffix=".npz", delete=False) as handle:
-            temp = Path(handle.name)
-        try:
-            np.savez(temp, metadata=self.identity.metadata(),
-                     keys=np.asarray(list(self._index), dtype="U64"), vecs=self._matrix())
-            temp.replace(self.path)
-            self.dirty = False
-        finally:
-            temp.unlink(missing_ok=True)
+        with self._lock:
+            if not self.dirty:
+                return
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with exclusive_writer(self.path.with_suffix(self.path.suffix + ".lock")):
+                if self._disk_generation() != self._generation:
+                    raise RuntimeError("Embedding cache changed on disk. Reopen it and retry")
+                with atomic_output(self.path) as stream:
+                    np.savez(stream, metadata=self.identity.metadata(),
+                             keys=np.asarray(list(self._index), dtype="U64"), vecs=self._matrix())
+                self._generation = self._disk_generation()
+                self.dirty = False

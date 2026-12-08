@@ -1,4 +1,4 @@
-import ast
+from importlib import util
 from contextlib import redirect_stdout
 from io import StringIO
 import json
@@ -171,38 +171,57 @@ class DemoVerificationTests(unittest.TestCase):
     def test_query_source_and_policy_are_used_without_loading_demo_dataset(self):
         import numpy as np
 
-        from src.ranking import passers_first, similarity_order
+        from src.data import Corpus
 
-        demo = Path(__file__).resolve().parents[1] / "demo.py"
-        tree = ast.parse(demo.read_text(encoding="utf-8"), filename=str(demo))
-        search = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "search")
-        scope = dict(
-            np=np, time=time, SCOPES={"Original": np.array([0, 1])},
-            E=SimpleNamespace(encode_queries=lambda _: (np.array([[1.0]]), 0)),
-            POOL_EMB=np.array([[0.8], [0.3]]), POOL_TEXT=["print('1 \\n2')", "print('1\\n2')"],
-            parse_example=execute.parse_example, allows_trailing_padding=execute.allows_trailing_padding,
-            verify=execute.verify, VerificationOutcome=execute.VerificationOutcome,
-            passers_first=passers_first, similarity_order=similarity_order, TIE_KEYS={0: "d0", 1: "d1"},
-            _VERDICTS={}, SHOW=2,
-            _card=lambda rank, i, score, verdict, was: f"{i}:{verdict} ",
-        )
-        exec(compile(ast.Module(body=[search], type_ignores=[]), demo, "exec"), scope)
-        run = scope["search"]
+        path = Path(__file__).resolve().parents[1] / "demo.py"
+        spec = util.spec_from_file_location("demo_fixture", path)
+        demo = util.module_from_spec(spec)
+        model = SimpleNamespace(device="cpu", encode_query=lambda _: np.ones(1),
+                                encode_docs=lambda _: (np.array([[.8], [.3]]), 0))
+        with (patch("src.encoder.E5", return_value=model),
+              patch("src.data.load_corpus", return_value=Corpus(["d0", "d1"],
+                    ["print('1 \\n2')", "print('1\\n2')"])),
+              patch("src.versions.VersionStore.exists", return_value=False),
+              patch.dict("os.environ", {"CTRLFIND_WORKER_IMAGE": ""})):
+            spec.loader.exec_module(demo)
+        self.assertIn("requires a configured offline worker", demo.search("query", "Original", 50, True)[0])
+        for bad in ((4, "Original", 50, False), ("x" * 65537, "Original", 50, False),
+                    ("x", "../outside", 50, False), ("x", "Original", 1.5, False),
+                    ("x", "Original", 101, False), ("x", "Original", 50, "yes")):
+            with self.subTest(bad_type=type(bad[0]), depth=bad[2]):
+                self.assertEqual(demo.search(*bad)[1], "")
+        with demo._REQUEST_LOCK:
+            self.assertIn("already running", demo.search("query", "Original", 50, False)[0])
+        with patch.object(demo, "QUERY_CACHE_SIZE", 2):
+            demo._QUERIES.clear()
+            for query in ("first", "second", "first", "third"):
+                demo.search(query, "Original", 50, False)
+            self.assertEqual(list(demo._QUERIES), [demo._digest("first"), demo._digest("third")])
+        with (patch.object(demo, "HIST", True), patch.object(demo, "POOL_IDS", ["<id>", "d1"]),
+              patch.object(demo, "POOL_VERS", [["<scope>"], ["v1"]]),
+              patch.object(demo, "POOL_TEXT", ["print('<script>')", ""])):
+            card = demo._card(1, 0, .7, "skipped", None)
+            self.assertIn("&lt;id&gt; in &lt;scope&gt;", card)
+            self.assertNotIn("<script>", card)
+        demo._WORKER = Mock(side_effect=execute.verify)
+        demo._WORKER.image = "synthetic"
+        demo._card = lambda rank, i, score, verdict, was: f"{i}:{verdict} "
+        run = demo.search
         query = "-----Example-----\nInput\nx\nOutput\n1\n2"
         self.assertEqual(run(query, "Original", 2, True)[1], "1:passed 0:failed ")
         scoped = "-----Output-----\nPrint space-separated integers.\n" + query
         self.assertEqual(run(scoped, "Original", 2, True)[1], "0:passed 1:passed ")
-        scope["POOL_TEXT"][0] += "\nraise EOFError"
+        demo.POOL_TEXT[0] += "\nraise EOFError"
         self.assertEqual(run(scoped, "Original", 2, True)[1], "1:passed 0:failed ")
-        with patch.dict(scope, verify=Mock(side_effect=AssertionError("cache miss"))):
+        with patch.object(demo, "_WORKER", Mock(image="synthetic", side_effect=AssertionError("cache miss"))):
             stats, cards = run(scoped, "Original", 2, True)
         self.assertIn("2 reused", stats)
         self.assertEqual(cards, "1:passed 0:failed ")
-        scope["POOL_TEXT"][0] += "\n# Force a new verification cache key"
+        demo.POOL_TEXT[0] += "\n# Force a new verification cache key"
         failed = execute.VerificationOutcome.INFRASTRUCTURE_ERROR
-        with patch.dict(scope, verify=Mock(return_value=[failed])) as functions:
+        with patch.object(demo, "_WORKER", Mock(image="synthetic", return_value=[failed])) as worker:
             for _ in range(2):
                 stats, cards = run(scoped, "Original", 2, True)
                 self.assertIn("Execution could not verify 1 candidate", stats)
                 self.assertEqual(cards, "1:passed 0:unavailable ")
-            self.assertEqual(functions["verify"].call_count, 2)
+            self.assertEqual(worker.call_count, 2)

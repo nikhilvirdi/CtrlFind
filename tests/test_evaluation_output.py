@@ -29,28 +29,32 @@ class EvaluationOutputTests(unittest.TestCase):
         historical = self.artifacts / "appsretrieval_results.json"
         historical.write_bytes(b"archived report")
         with (
-            patch.object(sys, "argv", ["evaluate.py", "--mode", "training", "--policy", "similarity"]),
+            patch.object(sys, "argv", ["evaluate.py", "--mode", "training", "--policy", "similarity",
+                                       "--run-dir", str(self.runs / "training")]),
             patch.object(evaluate, "load_training", return_value=object()),
             patch.object(evaluate, "live_report", return_value={"status": "complete"}),
             patch.object(evaluate, "load_heldout", side_effect=AssertionError("sealed")),
         ):
             evaluate.main()
         self.assertEqual(historical.read_bytes(), b"archived report")
-        new = self.runs / "appsretrieval_training_similarity.json"
+        new = self.runs / "training" / "result.json"
         self.assertEqual(json.loads(new.read_bytes()), {"status": "complete"})
 
     def test_cli_rejects_protected_and_existing_output_before_evaluation(self):
-        existing = self.artifacts / "existing.json"
-        existing.write_bytes(b"existing report")
         new_existing = self.runs / "existing.json"
         self.runs.mkdir()
         new_existing.write_bytes(b"existing report")
-        for cli, args in ((evaluate, ["--mode", "inspect"]), (evaluate_versions, [])):
-            for output in (self.artifacts / "baseline_frozen.json", new_existing):
+        for cli, args in ((evaluate, ["--mode", "inspect", "--output"]),
+                          (evaluate, ["--mode", "training", "--policy", "similarity", "--run-dir"]),
+                          (evaluate_versions, ["--run-dir"])):
+            for output in (self.artifacts / "baseline_frozen.json", new_existing, self.runs):
                 with (
                     self.subTest(cli=cli.__name__, output=output),
-                    patch.object(sys, "argv", [cli.__name__, *args, "--output", str(output)]),
-                    patch.object(cli, "evaluation_encoder", side_effect=AssertionError("evaluation started")),
+                    patch.object(sys, "argv", [cli.__name__, *args, str(output)]),
+                    patch.object(evaluate, "load_training", side_effect=AssertionError("training load started")),
+                    patch.object(evaluate, "historical_scores", side_effect=AssertionError("inspection started")),
+                    patch.object(evaluate_versions, "validate_training_version_store",
+                                 side_effect=AssertionError("version store validation started")),
                     redirect_stderr(StringIO()),
                     self.assertRaises(SystemExit) as caught,
                 ):
@@ -74,6 +78,33 @@ class EvaluationOutputTests(unittest.TestCase):
                 evaluation_output.evaluation_encoder(protocol)
                 encoder.assert_called_with(cache_path=self.runs / protocol / "embeddings.npz")
         self.assertEqual(frozen.read_bytes(), b"archive")
+
+    def test_run_directory_is_exclusive_and_resumes_only_same_protocol(self):
+        path = self.runs / "experiment"
+        with evaluation_output.evaluation_run(path) as run:
+            evaluation_output.bind_run(run, "test", {"corpus": "original"})
+            with self.assertRaises(FileExistsError):
+                with evaluation_output.evaluation_run(path):
+                    self.fail("fresh run reused a directory")
+            with self.assertRaises(RuntimeError):
+                with evaluation_output.evaluation_run(path, resume=True):
+                    self.fail("second writer obtained the lock")
+            evaluation_output.publish_run(run, {"status": "incomplete"})
+        with evaluation_output.evaluation_run(path, resume=True) as run:
+            with self.assertRaisesRegex(ValueError, "protocol"):
+                evaluation_output.bind_run(run, "test", {"corpus": "different"})
+            evaluation_output.bind_run(run, "test", {"corpus": "original"})
+            evaluation_output.publish_run(run, {"status": "complete"})
+        self.assertTrue((path / "interrupted-1.json").is_file())
+        with self.assertRaisesRegex(ValueError, "complete"):
+            with evaluation_output.evaluation_run(path, resume=True):
+                self.fail("completed report was overwritten")
+
+    def test_rejects_archive_and_parent_traversal(self):
+        for path in (self.artifacts / "legacy", self.runs / ".." / "existing"):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                with evaluation_output.evaluation_run(path):
+                    self.fail("protected location accepted")
 
     def test_incomplete_query_is_kept_in_denominator_without_promotion(self):
         example = "-----Example-----\nInput\nx\nOutput\n1"

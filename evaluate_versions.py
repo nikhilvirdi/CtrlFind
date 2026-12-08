@@ -8,7 +8,7 @@ from pathlib import Path
 from evaluate import file_digest, identity_digest, protocol
 from src.config import ADAPT_LIMIT, DEFAULT_K, TRAINING_VERSIONS_DIR
 from src.data import load_training, validate_training_version_store
-from src.evaluation_output import evaluation_encoder, evaluation_workspace, report_path, write_report
+from src.evaluation_output import bind_run, evaluation_encoder, evaluation_run, evaluation_workspace, publish_run
 from src.evaluation_runner import OfflineVerifier
 from src.evolution import History, rank_newest
 from src.mteb_wrappers import VerificationSession, FatalVerificationError, verification_report
@@ -16,18 +16,24 @@ from src.ranking import mean_metrics, retrieval_metrics
 from src.versions import VersionStore
 
 
-def evaluate(store: VersionStore, apps, bugs, limit: int | None, k: int, runner=None) -> dict:
+def evaluate(store: VersionStore, apps, bugs, limit: int | None, k: int, runner=None, *,
+             workspace: Path | None = None) -> dict:
     policy = "similarity" if runner is None else "k200" if k == ADAPT_LIMIT else "k50"
     manifest = protocol(apps, "train", policy, 12, runner.image if runner else None)
-    manifest["versions_sha256"] = identity_digest([(name, store.manifest(name)) for name in store.names()])
-    manifest["version_objects_sha256"] = file_digest(store.objects_path)
+    snapshot = store.snapshots()
+    versions, objects = snapshot
+    manifest["versions_sha256"] = identity_digest(list(versions.items()))
+    used = {oid for docs in versions.values() for oid in docs.values()}
+    manifest["version_objects_sha256"] = identity_digest({oid: objects[oid] for oid in used})
     manifest["version_eligibility_sha256"] = identity_digest(bugs)
     manifest["cross_version_query_limit"] = limit
     manifest["version_sources"] = {name: file_digest(Path(__file__).resolve().parent / name)
                                    for name in ("evaluate_versions.py", "src/evolution.py", "src/versions.py")}
     run_id = identity_digest(manifest)
-    encoder = evaluation_encoder(run_id)
-    history = History(store, encoder)
+    if workspace is not None:
+        bind_run(workspace, run_id, manifest)
+    encoder = evaluation_encoder(run_id, workspace=workspace)
+    history = History(store, encoder, snapshot=snapshot)
     vectors, _ = encoder.encode_queries(apps.query_texts)
     encoder.save()
     report = {"kind": "training_version_evaluation", "protocol_id": run_id,
@@ -46,7 +52,7 @@ def evaluate(store: VersionStore, apps, bugs, limit: int | None, k: int, runner=
     tie_keys = {keys[i]: key for i, key in history.tie_keys.items()}
     session = None
     if runner is not None:
-        checkpoint = evaluation_workspace(run_id) / "candidate_verdicts.jsonl"
+        checkpoint = (workspace or evaluation_workspace(run_id)) / "candidate_verdicts.jsonl"
         if checkpoint.is_symlink():
             raise ValueError("A verification checkpoint cannot be a symlink")
         docs = {keys[i]: entry.text for i, entry in enumerate(history.entries)}
@@ -97,20 +103,22 @@ def main() -> None:
     parser.add_argument("--n", type=int, help="Limit cross-version evaluation to the first N training queries")
     parser.add_argument("--k", type=int, choices=(DEFAULT_K, ADAPT_LIMIT), default=DEFAULT_K)
     parser.add_argument("--worker-image", help="Enable verification with this local offline Linux image ID")
-    parser.add_argument("--output", type=Path)
+    parser.add_argument("--run-dir", required=True, type=Path)
+    parser.add_argument("--resume", action="store_true")
     args = parser.parse_args()
     if args.n is not None and args.n <= 0:
         parser.error("--n must be positive")
-    output = report_path(parser, args.output, "training_versions_report.json")
     root = TRAINING_VERSIONS_DIR
     try:
-        validate_training_version_store(root)
-        runner = OfflineVerifier(args.worker_image) if args.worker_image else None
-    except ValueError as exc:
+        with evaluation_run(args.run_dir, resume=args.resume) as workspace:
+            validate_training_version_store(root)
+            runner = OfflineVerifier(args.worker_image) if args.worker_image else None
+            bugs = json.loads((root / "bugs.json").read_text(encoding="utf-8"))
+            report = evaluate(VersionStore(root), load_training(training_corpus_only=True),
+                              bugs, args.n, args.k, runner, workspace=workspace)
+            print(f"Wrote {publish_run(workspace, report)}")
+    except (ValueError, FileExistsError, RuntimeError) as exc:
         parser.error(str(exc))
-    bugs = json.loads((root / "bugs.json").read_text(encoding="utf-8"))
-    report = evaluate(VersionStore(root), load_training(training_corpus_only=True), bugs, args.n, args.k, runner)
-    write_report(output, report)
     if report["status"] != "complete":
         raise SystemExit(1)
 

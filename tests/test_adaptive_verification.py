@@ -155,6 +155,15 @@ class AdaptiveRerankerTests(unittest.TestCase):
             self.assertFalse(live.checkpoint.exists())
         self.assertEqual(self.verify.call_count, 2)
 
+    def test_resource_limit_is_a_nonpass_and_does_not_persist(self):
+        live = LiveExecReranker(self.encoder, self.checkpoint)
+        live.doc_text = self.docs
+        self.verify.return_value = [VerificationOutcome.OUTPUT_LIMIT, PASS] + [FAIL] * 48
+        result = live.search(self.query, top_k=2)["q"]
+        self.assertEqual(list(result), ["d001", "d000"])
+        self.assertEqual(live.query_reports["q"]["counts"]["OUTPUT_LIMIT"], 1)
+        self.assertFalse(self.checkpoint.exists())
+
     def test_fixed_k200_collects_all_tied_candidates_in_id_order(self):
         live = LiveExecReranker(self.encoder, self.checkpoint, k=200)
         live.doc_text = self.docs
@@ -176,16 +185,16 @@ class AdaptiveIntegrationTests(unittest.TestCase):
                 evaluate.main()
             self.assertEqual(caught.exception.code, 2)
             load.assert_not_called()
-        flags = ["--mode", "training", "--policy", "adapt", "--worker-image", image]
+        flags = ["--mode", "training", "--policy", "adapt", "--worker-image", image,
+                 "--run-dir", str(self.enterContext(tempfile.TemporaryDirectory()) / Path("live"))]
         with (patch.object(sys, "argv", ["evaluate.py", *flags]),
-              patch.object(evaluate, "report_path") as output,
-              patch.object(evaluate, "write_report"),
+              patch.object(evaluate, "publish_run") as output,
               patch.object(evaluate, "load_training"),
               patch.object(evaluate, "live_report", return_value={"status": "complete"}) as live,
               redirect_stdout(StringIO())):
             evaluate.main()
         self.assertEqual(live.call_args.args[2], "adapt")
-        self.assertEqual(output.call_args.args[2], "appsretrieval_training_adapt.json")
+        self.assertEqual(output.call_args.args[0].name, "live")
 
     def test_real_index_promotes_below_output_cutoff(self):
         ids = [f"d{i:03}" for i in range(55)]

@@ -50,6 +50,14 @@ class WindowsJobTests(unittest.TestCase):
             finally:
                 _winapi.CloseHandle(handle)
 
+    def test_output_limit_stops_descendants_holding_pipes(self):
+        tail = "sys.stdout.buffer.write(b'x' * 65537); sys.stdout.flush(); time.sleep(4)"
+        with tempfile.TemporaryDirectory() as root:
+            args = [sys.executable, "-c", self.start_tree(tail, inherit=True)]
+            with self.assertRaises(execute.OutputLimitExceeded):
+                _windows_job.run(args, input="", timeout=2.5, cwd=root)
+            self.assert_tree_stopped(root)
+
     def test_redirected_descendants_stop_after_both_exit_codes(self):
         for exit_code in (0, 7):
             with self.subTest(exit_code=exit_code), tempfile.TemporaryDirectory() as root:
@@ -266,13 +274,13 @@ class WindowsJobTests(unittest.TestCase):
     def test_exception_and_cancellation_stop_the_tree(self):
         for error in (OSError("capture failed"), KeyboardInterrupt(),):
             with self.subTest(error=type(error)), tempfile.TemporaryDirectory() as root:
-                def interrupt(proc, **kwargs):
-                    self.assertEqual(proc.stdout.readline().rstrip(b"\r\n"), b"ready")
+                def interrupt(capture, *args):
+                    self.assertEqual(capture.process.stdout.readline().rstrip(b"\r\n"), b"ready")
                     raise error
 
                 args = [sys.executable, "-c", self.start_tree("time.sleep(4)", inherit=True)]
                 with (
-                    patch("subprocess.Popen.communicate", autospec=True, side_effect=interrupt),
+                    patch("src.bounded_io.PipeCapture.read", autospec=True, side_effect=interrupt),
                     self.assertRaises(type(error)),
                 ):
                     _windows_job.run(args, input="", timeout=2.5, cwd=root)
@@ -314,13 +322,16 @@ else:
 
 
 class CandidateIsolationTests(unittest.TestCase):
-    def test_non_windows_dispatch_preserves_stock_subprocess_options(self):
+    def test_other_platform_dispatch_bounds_pipes_without_claiming_tree_containment(self):
         with (patch.object(execute, "os", SimpleNamespace(name="posix")),
-              patch.object(sys, "platform", "darwin"), patch("subprocess.run") as run):
+              patch.object(sys, "platform", "darwin"), patch("subprocess.Popen") as launch,
+              patch("src.execute.PipeCapture") as capture):
+            capture.return_value.read.return_value = (b"answer\n", b"")
+            launch.return_value.returncode = 0
             result = execute._run_candidate(["python", "solution.py"], input="case\n", timeout=1, cwd="temp")
-            self.assertIs(result, run.return_value)
-            run.assert_called_once_with(["python", "solution.py"], input="case\n", timeout=1, cwd="temp",
-                                        capture_output=True, text=True)
+            self.assertEqual(result.stdout, "answer\n")
+            self.assertFalse(launch.call_args.kwargs["start_new_session"])
+            capture.return_value.read.assert_called_once_with(b"case\n", 1)
 
     def test_sequential_candidates_do_not_share_state(self):
         mutates = """import builtins

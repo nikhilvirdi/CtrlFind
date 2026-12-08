@@ -57,5 +57,9 @@ class E5:
     def encode_queries(self, texts) -> tuple[np.ndarray, int]:
         return self.cache.get_many([DEFAULT_IDENTITY.query_prefix + t for t in texts], self._encode_raw)
 
+    def encode_query(self, text: str) -> np.ndarray:
+        """Encode one query without adding it to the persistent document cache."""
+        return self._encode_raw([DEFAULT_IDENTITY.query_prefix + text])[0]
+
     def save(self) -> None:
         self.cache.save()

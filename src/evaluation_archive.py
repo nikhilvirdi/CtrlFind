@@ -21,8 +21,9 @@ def _checked(path: Path, digest: str) -> bytes:
     return content
 
 
-def historical_scores() -> dict:
-    frozen = json.loads(_checked(ARTIFACTS / "baseline_frozen.json", FROZEN_SHA256))
+def historical_scores(*, root: Path | None = None) -> dict:
+    root = ARTIFACTS if root is None else root
+    frozen = json.loads(_checked(root / "baseline_frozen.json", FROZEN_SHA256))
     scores, = frozen["scores"]["test"]
     return {
         "kind": "historical_score_inspection", "receipt_sha256": FROZEN_SHA256,
@@ -31,12 +32,13 @@ def historical_scores() -> dict:
     }
 
 
-def replay_training_archive(replicate: int) -> dict:
+def replay_training_archive(replicate: int, *, root: Path | None = None) -> dict:
     if replicate not in (1, 2):
         raise ValueError("Choose archived replicate 1 or 2")
-    receipt = json.loads(_checked(ARTIFACTS / "verification_depth_v3_post_stop_audit.json",
+    root = ARTIFACTS if root is None else root
+    receipt = json.loads(_checked(root / "verification_depth_v3_post_stop_audit.json",
                                   REPLAY_RECEIPT_SHA256))
-    folder = ARTIFACTS / "verification_depth_v3_run"
+    folder = root / "verification_depth_v3_run"
     digests = receipt["archived_artifact_sha256"]
     names = ["plan.json", f"cold{replicate}.jsonl.gz", f"rankings{replicate}.json.gz"]
     plan, verdicts, ranks = [_checked(folder / name, digests[name]) for name in names]

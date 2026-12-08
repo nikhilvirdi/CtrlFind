@@ -31,7 +31,7 @@ class DataBoundaryTests(TestCase):
 
     def test_index_demo_startup_and_search_only_read_corpus(self):
         fake = SimpleNamespace(device="cpu", encode_docs=Mock(return_value=(np.ones((2, 1)), 0)),
-                               encode_queries=Mock(return_value=(np.ones((1, 1)), 0)), save=Mock())
+                               encode_query=Mock(return_value=np.ones(1)), save=Mock())
         path = Path(__file__).resolve().parents[1] / "demo.py"
         spec = util.spec_from_file_location("synthetic_demo", path)
         demo = util.module_from_spec(spec)
@@ -108,16 +108,16 @@ class OfflineEvaluationTests(TestCase):
     def test_worker_request_contains_no_expected_output_or_relevance(self):
         worker = OfflineVerifier("sha256:" + "a" * 64)
         secret = "controller-only-sentinel"
-        with patch("subprocess.run", return_value=SimpleNamespace(
-                stdout=json.dumps([{"stdout": secret}, {"status": "TIMEOUT"}]).encode())) as run:
+        with patch.object(worker, "_transport", return_value=json.dumps(
+                [{"stdout": secret}, {"status": "TIMEOUT"}]).encode()) as run:
             result = worker(["first", "second"], ("stdin", secret), 1, workers=1,
                             allow_trailing_padding=False, detailed=True)
         self.assertEqual(result, [execute.VerificationOutcome.PASS, execute.VerificationOutcome.TIMEOUT])
-        payload = json.loads(run.call_args.kwargs["input"])
+        payload = run.call_args.args[0]
         self.assertEqual(set(payload), {"codes", "stdin", "timeout", "workers", "modules"})
         self.assertNotIn(secret, json.dumps(payload))
-        self.assertNotIn("--mount", run.call_args.args[0])
-        with patch("subprocess.run", return_value=SimpleNamespace(stdout=b'[{"status":"PASS"}]')):
+        self.assertNotIn("--mount", worker.command)
+        with patch.object(worker, "_transport", return_value=b'[{"status":"PASS"}]'):
             with self.assertRaises(execute.VerificationInfrastructureError):
                 worker(["code"], ("stdin", secret), 1, workers=1,
                        allow_trailing_padding=False, detailed=True)

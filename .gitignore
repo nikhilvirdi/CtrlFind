@@ -53,3 +53,6 @@ htmlcov/
 /artifacts/verification_depth_v2_run/shared/
 /artifacts/verification_depth_v2_run/sweep_plan.json
 /artifacts/verification_depth_v2_run/sweep_shell.json
+
+# Local package resolver cache
+/.uv-cache/

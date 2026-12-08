@@ -1,0 +1,99 @@
+name: Validate
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            python: '3.11.18'
+          - runner: windows-2025
+            python: '3.13.18'
+    runs-on: ${{ matrix.runner }}
+    env:
+      HF_HUB_OFFLINE: '1'
+      HF_DATASETS_OFFLINE: '1'
+      HF_HUB_DISABLE_TELEMETRY: '1'
+      GRADIO_ANALYTICS_ENABLED: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.gitattributes
+            /pyproject.toml
+            /uv.lock
+            /requirements*.txt
+            /*.py
+            /src/
+            /tests/
+            /tools/
+            /artifacts/query_example_preprocessing.py
+      - uses: astral-sh/setup-uv@61cb8a9741eeb8a550a1b8544337180c0fc8476b # v7.2.0
+        with:
+          version: '0.13.9'
+          enable-cache: false
+      - run: uv --no-config sync --locked --no-build --managed-python --python ${{ matrix.python }} --extra demo --extra evaluation --group research
+      - run: uv pip check
+      - run: uv run --no-sync ruff check src tests tools evaluate.py evaluate_versions.py demo.py index.py versions.py
+      - run: uv run --no-sync python -B -X utf8 tools/check_sources.py
+      - run: uv run --no-sync python -B -X utf8 tools/export_requirements.py --check
+      - run: uv run --no-sync python -B -X utf8 -m unittest discover -s tests -v
+      - run: uv run --no-sync python -B -X utf8 tools/synthetic_smoke.py
+      - run: uv run --no-sync python -B -X utf8 tools/research_archive.py verify --checkout-eol --allow-unavailable
+      - run: git diff --check HEAD^ HEAD
+      - name: Query OSV for locked Python packages
+        run: uv run --no-sync python -B -X utf8 tools/supply_chain.py scan
+
+  containers:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.dockerignore
+            /Dockerfile
+            /debian-security.lock
+            /pyproject.toml
+            /uv.lock
+            /*.py
+            /src/
+            /tools/
+      - uses: astral-sh/setup-uv@61cb8a9741eeb8a550a1b8544337180c0fc8476b # v7.2.0
+        with:
+          version: '0.13.9'
+          enable-cache: false
+      - run: docker build --platform linux/amd64 --target worker --tag ctrlfind-worker:ci .
+      - run: docker build --platform linux/amd64 --target demo --tag ctrlfind-demo:ci .
+      - run: uv --no-config sync --locked --no-build --managed-python --python 3.11.18 --no-dev --extra evaluation
+      - name: Restricted worker and synthetic pipeline
+        run: |
+          worker="$(docker image inspect --format '{{.Id}}' ctrlfind-worker:ci)"
+          uv run --no-sync python -B -X utf8 tools/synthetic_smoke.py --worker-image "$worker"
+        env:
+          HF_HUB_OFFLINE: '1'
+          HF_DATASETS_OFFLINE: '1'
+      - name: Demo startup without external data
+        run: |
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --tmpfs /tmp:rw,noexec,nosuid,nodev,size=256m --memory 2g --pids-limit 128 \
+            -i --entrypoint /opt/ctrlfind/bin/python ctrlfind-demo:ci -B - --demo < tools/synthetic_smoke.py
+      - name: Scan installed image packages
+        run: |
+          docker run --rm --network none --read-only -i --entrypoint /opt/ctrlfind/bin/python \
+            ctrlfind-demo:ci -B - inventory --debian < tools/supply_chain.py > "$RUNNER_TEMP/demo-bom.json"
+          uv run --no-sync python -B tools/supply_chain.py scan --bom "$RUNNER_TEMP/demo-bom.json"

@@ -1,13 +1,8 @@
-# Allow only files used by the demo image.
+# Release build context. Only Python runtime source and its lock are admitted.
 **
-!requirements-demo.txt
+!pyproject.toml
+!uv.lock
+!debian-security.lock
 !demo.py
-!src/__init__.py
-!src/cache.py
-!src/config.py
-!src/data.py
-!src/encoder.py
-!src/evolution.py
-!src/execute.py
-!src/ranking.py
-!src/versions.py
+!src/
+!src/*.py

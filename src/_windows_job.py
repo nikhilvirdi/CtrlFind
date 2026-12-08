@@ -7,8 +7,9 @@ from ctypes import wintypes as win
 import locale
 import subprocess
 import sys
-import threading
 import time
+
+from .bounded_io import CANDIDATE_OUTPUT_LIMITS, PipeCapture
 
 
 _kernel = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -196,11 +197,8 @@ def run(args, *, input, timeout, cwd):
     """Capture text stdio, with a deadline even if the child blocks stdin."""
     encoding = "utf-8" if sys.flags.utf8_mode else locale.getencoding()
     stdin = input.replace("\n", "\r\n").encode(encoding)
-    job = process = timer = None
+    job = process = capture = None
     assigned = False
-    expired = threading.Event()
-    stop_errors = []
-    job_lock = threading.Lock()
 
     def close_job():
         nonlocal job
@@ -208,31 +206,15 @@ def run(args, *, input, timeout, cwd):
             _checked(_close(job))
             job = None
 
-    def stop():
-        with job_lock:
-            if job is not None:
-                try:
-                    _stop_job(job, close_job)
-                except BaseException:
-                    # Release the job before waiting on any blocked pipe operation.
-                    close_job()
-                    raise
-
-    def expire():
-        expired.set()
-        try:
-            stop()
-        except Exception as exc:
-            stop_errors.append(exc)
-
     try:
         job = _checked(_create_job(None, None))
         limits = _ExtendedLimits()
         limits.basic.flags = _KILL_ON_JOB_CLOSE
         _checked(_set_job_info(job, 9, ctypes.byref(limits), ctypes.sizeof(limits)))
         process = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                   stderr=subprocess.PIPE, cwd=cwd,
+                                   stderr=subprocess.PIPE, cwd=cwd, bufsize=0,
                                    creationflags=_CREATE_SUSPENDED)
+        capture = PipeCapture(process, CANDIDATE_OUTPUT_LIMITS)
         handle = _checked(_open_process(_PROCESS_JOB_ACCESS, False, process.pid))
         try:
             _checked(_assign(job, handle))
@@ -240,42 +222,30 @@ def run(args, *, input, timeout, cwd):
         finally:
             _checked(_close(handle))
         _resume_primary(process.pid)
-        timer = threading.Timer(timeout, expire)
-        timer.start()
-        stdout, stderr = process.communicate(input=stdin, timeout=timeout)
-        if expired.is_set():
-            raise subprocess.TimeoutExpired(args, timeout, output=stdout, stderr=stderr)
+        stdout, stderr = capture.read(stdin, timeout)
     finally:
-        try:
-            if timer is not None:
-                timer.cancel()
-                if timer.ident is not None:
-                    timer.join()
-            if process is not None:
+        if process is not None:
+            try:
                 try:
                     if assigned:
-                        if stop_errors:
-                            raise stop_errors[0]
-                        if not expired.is_set():
-                            stop()
+                        _stop_job(job, close_job)
                     else:
                         process.kill()
                 finally:
+                    close_job()
+            finally:
+                try:
                     try:
-                        try:
-                            process.wait(timeout=1)
-                        except subprocess.TimeoutExpired as exc:
-                            raise TimeoutError("Windows candidate process did not reap during cleanup") from exc
+                        process.wait(timeout=1)
+                    except subprocess.TimeoutExpired as exc:
+                        raise TimeoutError("Windows candidate process did not reap during cleanup") from exc
+                finally:
+                    try:
+                        capture.close()
                     finally:
-                        with ExitStack() as resources:
-                            # Release CPython's owned process handle even if a traceback retains Popen.
-                            resources.callback(process._handle.Close)
-                            for pipe in (process.stdin, process.stdout, process.stderr):
-                                if pipe is not None:
-                                    resources.callback(pipe.close)
-        finally:
-            with job_lock:
-                close_job()
+                        process._handle.Close()
+        else:
+            close_job()
     if stdout is None or stderr is None:
         raise PipeCaptureError("A candidate output pipe could not be read")
     decoded = []

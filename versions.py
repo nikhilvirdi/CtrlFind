@@ -14,6 +14,7 @@ import time
 from src.config import TRAINING_VERSIONS_DIR
 from src.data import load_training, training_version_provenance, validate_training_version_store
 from src.versions import VersionStore
+from src.state_io import atomic_output
 
 
 def build(tracked_n: int, seed: int, worker_image: str) -> None:
@@ -58,9 +59,10 @@ def build(tracked_n: int, seed: int, worker_image: str) -> None:
     print("committing versions")
     for name in ["v1", "v2", "v3"]:
         print("  ", store.commit(name, versions[name]))
-    (root / "bugs.json").write_text(json.dumps(bugs), encoding="utf-8")
-    (root / "tracked.json").write_text(json.dumps(tracked_q), encoding="utf-8")
-    (root / "provenance.json").write_text(json.dumps(training_version_provenance()), encoding="utf-8")
+    for filename, metadata in (("bugs.json", bugs), ("tracked.json", tracked_q),
+                               ("provenance.json", training_version_provenance())):
+        with atomic_output(root / filename) as stream:
+            stream.write(json.dumps(metadata).encode("utf-8"))
 
     print("\nindexing each version (only changed snippets are encoded)")
     e5 = E5()

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
-from importlib.metadata import version
+from importlib.metadata import distributions
 from pathlib import Path
 import locale
 import os
@@ -14,7 +14,9 @@ from src.config import ADAPT_LIMIT, DATASET, DEFAULT_K, EXEC_TIMEOUT
 from src.data import Apps, DATASET_REVISION, load_heldout, load_training
 from src.encoder import encoder_identity
 from src.evaluation_archive import historical_scores, replay_training_archive
-from src.evaluation_output import evaluation_encoder, evaluation_workspace, report_path, write_report
+from src.evaluation_runner import WORKER_LIMITS
+from src.evaluation_output import (bind_run, evaluation_encoder, evaluation_run, evaluation_workspace,
+                                   publish_run, report_path, write_report)
 from src.ranking import METRIC_VERSION, RANKING_VERSION, mean_metrics, retrieval_metrics, similarity_order
 
 
@@ -27,9 +29,9 @@ def protocol(apps: Apps, partition: str, policy: str, workers: int, image: str |
     sources = ["evaluate.py", "src/data.py", "src/cache.py", "src/encoder.py", "src/config.py",
                "src/ranking.py", "src/evaluation_output.py"]
     if policy != "similarity":
-        sources += ["src/mteb_wrappers.py", "src/execute.py", "src/evaluation_runner.py"]
+        sources += ["src/mteb_wrappers.py", "src/execute.py", "src/evaluation_runner.py", "src/bounded_io.py"]
     return {
-        "schema": 1, "dataset": DATASET, "dataset_revision": DATASET_REVISION, "partition": partition,
+        "schema": 2, "dataset": DATASET, "dataset_revision": DATASET_REVISION, "partition": partition,
         "corpus_sha256": identity_digest(list(zip(apps.doc_ids, apps.doc_texts, apps.retrieval_texts, strict=True))),
         "queries_sha256": identity_digest(list(zip(apps.query_ids, apps.query_texts, strict=True))),
         "qrels_sha256": identity_digest(apps.qrels),
@@ -38,6 +40,7 @@ def protocol(apps: Apps, partition: str, policy: str, workers: int, image: str |
                   "adapt": [DEFAULT_K, ADAPT_LIMIT]}[policy],
         "timeout_seconds": EXEC_TIMEOUT if image else None, "workers": workers if image else None,
         "worker_image": image, "ranking": RANKING_VERSION, "metrics": METRIC_VERSION,
+        "worker_limits": WORKER_LIMITS if image else None,
         "cutoffs": [10, 50, 100, 200],
         "evidence": "first-supported-dashed-stdin-stdout-example",
         "comparison": "exit-zero-stripped-stdout-scoped-integer-line-padding",
@@ -49,9 +52,9 @@ def protocol(apps: Apps, partition: str, policy: str, workers: int, image: str |
                     "utf8_mode": sys.flags.utf8_mode,
                     "inference_environment": {name: os.environ.get(name) for name in
                                               ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS")},
-                    "dependencies": {name: version(name) for name in
-                                     ("numpy", "torch", "sentence-transformers", "transformers",
-                                      "tokenizers", "huggingface-hub", "pyarrow", "mteb")}},
+                    "dependencies": sorted((dist.metadata["Name"], dist.version)
+                                           for dist in distributions() if dist.metadata["Name"]),
+                    "dependency_lock_sha256": file_digest(root / "uv.lock") if (root / "uv.lock").is_file() else None},
         "source_sha256": {name: file_digest(root / name) for name in sources},
     }
 
@@ -71,10 +74,13 @@ def identity_digest(value: object) -> str:
                                      allow_nan=False).encode("ascii")).hexdigest()
 
 
-def live_report(apps: Apps, partition: str, policy: str, workers: int, runner=None) -> dict:
+def live_report(apps: Apps, partition: str, policy: str, workers: int, runner=None, *,
+                workspace: Path | None = None) -> dict:
     manifest = protocol(apps, partition, policy, workers, runner.image if runner else None)
     run_id = identity_digest(manifest)
-    encoder = evaluation_encoder(run_id)
+    if workspace is not None:
+        bind_run(workspace, run_id, manifest)
+    encoder = evaluation_encoder(run_id, workspace=workspace)
     docs, doc_misses = encoder.encode_docs(apps.retrieval_texts)
     queries, query_misses = encoder.encode_queries(apps.query_texts)
     encoder.save()
@@ -82,7 +88,7 @@ def live_report(apps: Apps, partition: str, policy: str, workers: int, runner=No
     if policy != "similarity":
         from src.mteb_wrappers import VerificationSession
 
-        checkpoint = evaluation_workspace(run_id) / "candidate_verdicts.jsonl"
+        checkpoint = (workspace or evaluation_workspace(run_id)) / "candidate_verdicts.jsonl"
         if checkpoint.is_symlink():
             raise ValueError("A verification checkpoint cannot be a symlink")
         session = VerificationSession(checkpoint, dict(zip(apps.doc_ids, apps.doc_texts, strict=True)),
@@ -142,6 +148,9 @@ def main() -> None:
     parser.add_argument("--worker-image", help="Local offline Linux worker image ID")
     parser.add_argument("--workers", type=int)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--run-dir", type=Path, help="Explicit directory for live reports and caches")
+    parser.add_argument("--resume", action="store_true", help="Resume an incomplete run with the same protocol")
+    parser.add_argument("--archive-root", type=Path, help="Root containing the private archived artifacts")
     args = parser.parse_args()
     live = args.mode in ("training", "heldout")
     if not live and any(option is not None for option in
@@ -151,6 +160,10 @@ def main() -> None:
         parser.error(f"Held-out evaluation requires --authorize {AUTHORIZATION}")
     if args.mode != "heldout" and args.authorize is not None:
         parser.error("--authorize is only accepted with --mode heldout")
+    if live and (args.run_dir is None or args.output or args.archive_root):
+        parser.error("Live evaluation requires --run-dir and uses its own result path")
+    if not live and (args.run_dir or args.resume):
+        parser.error("--run-dir and --resume require a live evaluation")
     if (args.mode == "replay") != (args.replicate is not None):
         parser.error("Archive replay requires --mode replay --replicate 1 or 2")
     policy = args.policy or "k50"
@@ -160,26 +173,30 @@ def main() -> None:
     if not 1 <= workers <= 12 or (args.workers is not None and policy == "similarity"):
         parser.error("Use 1 to 12 verification workers")
     filename = f"appsretrieval_{args.mode}_{policy}.json" if live else f"appsretrieval_{args.mode}.json"
-    output = report_path(parser, args.output, filename) if live or args.output else None
+    output = report_path(parser, args.output, filename) if args.output else None
     if live:
         from src.evaluation_runner import OfflineVerifier
 
         try:
             runner = OfflineVerifier(args.worker_image) if args.worker_image else None
-        except ValueError as exc:
+            with evaluation_run(args.run_dir, resume=args.resume) as workspace:
+                apps = load_training() if args.mode == "training" else load_heldout(authorized=True)
+                report = live_report(apps, "train" if args.mode == "training" else "test", policy, workers,
+                                     runner, workspace=workspace)
+                print(f"Wrote {publish_run(workspace, report)}")
+        except (ValueError, FileExistsError, RuntimeError) as exc:
             parser.error(str(exc))
-        apps = load_training() if args.mode == "training" else load_heldout(authorized=True)
-        report = live_report(apps, "train" if args.mode == "training" else "test", policy, workers, runner)
     elif args.mode == "replay":
-        report = replay_training_archive(args.replicate)
+        report = (replay_training_archive(args.replicate, root=args.archive_root) if args.archive_root
+                  else replay_training_archive(args.replicate))
     else:
-        report = historical_scores()
+        report = historical_scores(root=args.archive_root) if args.archive_root else historical_scores()
     if output:
         write_report(output, report)
         print(f"Wrote {output}")
     elif args.mode == "replay":
         print(f"Replayed {report['queries']} archived training queries for replicate {args.replicate}")
-    else:
+    elif not live:
         print(f"Historical NDCG@10 {report['ndcg_at_10'] * 100:.2f}   "
               f"MRR@10 {report['mrr_at_10'] * 100:.2f}")
     if report.get("status") in ("incomplete", "fatal"):

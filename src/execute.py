@@ -10,6 +10,7 @@ directory, with a timeout. On Windows Job Objects contain descendants.
 from __future__ import annotations
 
 import os
+import locale
 import re
 import signal
 import subprocess
@@ -22,6 +23,7 @@ import logging
 from typing import Sequence
 
 from .config import EXEC_TIMEOUT
+from .bounded_io import CANDIDATE_OUTPUT_LIMITS, OutputLimitExceeded, PipeCapture
 
 if os.name == "nt":
     from . import _windows_job
@@ -113,29 +115,49 @@ class _LinuxCandidate(subprocess.Popen):
 def _run_candidate(args, *, input, timeout, cwd):
     if os.name == "nt":
         return _windows_job.run(args, input=input, timeout=timeout, cwd=cwd)
-    if sys.platform != "linux":
-        return subprocess.run(args, input=input, capture_output=True, text=True, timeout=timeout, cwd=cwd)
-    candidate = _LinuxCandidate(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, text=True, cwd=cwd, start_new_session=True)
+    encoding = "utf-8" if sys.flags.utf8_mode else locale.getencoding()
+    stdin = input.encode(encoding)
+    linux = sys.platform == "linux"
+    launch = _LinuxCandidate if linux else subprocess.Popen
+    candidate = launch(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                       bufsize=0, cwd=cwd, start_new_session=linux)
+    capture = PipeCapture(candidate, CANDIDATE_OUTPUT_LIMITS)
     try:
-        stdout, stderr = candidate.communicate(input=input, timeout=timeout)
-        return subprocess.CompletedProcess(args, candidate.returncode, stdout, stderr)
+        stdout, stderr = capture.read(stdin, timeout)
     finally:
         try:
-            candidate.stop_group()
+            if linux:
+                try:
+                    candidate.stop_group()
+                except VerificationInfrastructureError:
+                    # Group containment is unresolved. Reap the owned direct child,
+                    # and never signal the group again after releasing its leader PID.
+                    try:
+                        candidate.kill()
+                        subprocess.Popen.wait(candidate, timeout=1)
+                    except (OSError, subprocess.TimeoutExpired) as exc:
+                        raise VerificationInfrastructureError("Linux candidate leader could not be reaped") from exc
+                    raise
+            elif candidate.returncode is None:
+                candidate.kill()
             candidate.wait(timeout=1)
         except (OSError, subprocess.TimeoutExpired) as exc:
-            raise VerificationInfrastructureError("Linux candidate cleanup could not be confirmed") from exc
+            raise VerificationInfrastructureError("Candidate cleanup could not be confirmed") from exc
         finally:
-            candidate.stdin.close()
-            candidate.stdout.close()
-            candidate.stderr.close()
+            try:
+                capture.close()
+            except OSError as exc:
+                raise VerificationInfrastructureError("Candidate pipes could not be closed") from exc
+    decoded = [stream.decode(encoding).replace("\r\n", "\n").replace("\r", "\n")
+               for stream in (stdout, stderr)]
+    return subprocess.CompletedProcess(args, candidate.returncode, *decoded)
 
 
 class VerificationOutcome(str, Enum):
     PASS = "PASS"
     FAIL = "FAIL"
     TIMEOUT = "TIMEOUT"
+    OUTPUT_LIMIT = "OUTPUT_LIMIT"
     INFRASTRUCTURE_ERROR = "INFRASTRUCTURE_ERROR"
 
 
@@ -152,6 +174,8 @@ def _capture_snippet(code: str, stdin_data: str, timeout: float) -> str | Verifi
                 r = _run_candidate([sys.executable, path], input=stdin_data, timeout=timeout, cwd=workdir)
             except subprocess.TimeoutExpired:
                 return VerificationOutcome.TIMEOUT
+            except OutputLimitExceeded:
+                return VerificationOutcome.OUTPUT_LIMIT
             except UnicodeError:
                 _LOGGER.warning("Candidate input or output encoding failed")
                 return VerificationOutcome.INFRASTRUCTURE_ERROR

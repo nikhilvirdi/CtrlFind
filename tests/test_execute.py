@@ -120,6 +120,19 @@ class TrailingPaddingTests(unittest.TestCase):
 
 
 class OutputContractTests(unittest.TestCase):
+    def test_stdout_and_stderr_limits_cannot_promote_matched_prefix(self):
+        limit = 64 * 1024
+        for stream in ("stdout", "stderr"):
+            with self.subTest(stream=stream):
+                code = ("import sys, time\nprint('answer', flush=True)\n"
+                        f"sys.{stream}.buffer.write(b'x' * {limit + 1})\n"
+                        f"sys.{stream}.flush()\ntime.sleep(4)")
+                outcome, = verify([code], ("", "answer"), workers=1, detailed=True)
+                self.assertIs(outcome, VerificationOutcome.OUTPUT_LIMIT)
+
+    def test_output_at_stderr_limit_can_still_pass(self):
+        code = "import sys; sys.stderr.buffer.write(b'x' * 65536); print('answer')"
+        self.assertEqual(verify([code], ("", "answer"), workers=1, detailed=True), [VerificationOutcome.PASS])
     def test_parser_strips_exterior_whitespace_and_uses_first_pair(self):
         example = "-----Examples-----\nInput\n\n  x y  \n\nOutput\n\n  A  \n B  \n\nInput\nsecond\nOutput\nlast"
         self.assertEqual(parse_example(example), ("x y", "A  \n B"))
