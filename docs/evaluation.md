@@ -1,5 +1,7 @@
 # Evaluation protocol
 
+See the [system overview](system.md) for the component boundaries and the [research report](research.md) for the populations and interpretation of historical measurements.
+
 The evaluator uses CPU E5-base-v2 at revision `f52bf8ec8c7124536f0efb74aca902b2995e5bcd` and CoIR AppsRetrieval at revision `f22508f96b7a36c2415181ed8bb76f76e04ae2d5`. The indexer reads candidate documents. The demo uses authored examples and may read a locally built training version store. Training evaluation reads training query rows using a Parquet partition filter and reads the separate training judgments file. The full candidate corpus is the default for flat retrieval. Version construction and version evaluation use training documents, queries, and judgments.
 
 The upstream query shard contains both partitions. The training reader projects and filters the shard before returning rows. A local cache may therefore contain the mixed shard, which belongs outside the candidate worker. A live held-out run requires the explicit held-out mode and matching dataset, revision, and partition authorization. Treat user authorization and protected data provisioning as separate prerequisites.
@@ -13,6 +15,8 @@ The upstream query shard contains both partitions. The training reader projects 
 - `python versions.py build --worker-image sha256:...` builds a separate training-only version store. `python evaluate_versions.py --run-dir artifacts/evaluation_runs/versions-01` reads it. Supply the worker image to include execution reranking. The archived historical store remains available with its original source revision and environment.
 
 Each live evaluation requires a fresh `--run-dir` for its protocol, embeddings, verdicts, and reports. `--resume` reopens an incomplete run only when its entire protocol matches. The protocol identifies input and relevance digests, corpus order, partition, encoder, source, policies, worker image, timeout, runtime versions, ranking, and metrics. Flat evaluation uses the shared metric implementation directly, so MTEB task and result caches are outside this path. See [historical evidence and fresh runs](reproduction.md) for the directory layout and archive commands.
+
+Source digests cover complete file bytes, including comments and docstrings. Start a new run if the source digest differs from the saved protocol. Historical replay uses its original evidence identity.
 
 The frozen receipt records MTEB **2.21.7**. The current environment is pinned and validated on **2.21.0**. Keep **2.21.0** for the final evaluation environment and record the actual installed version in the manifest. The new metrics and ordering are versioned in this repository. Recreating the old MTEB run requires the archived source, runtime, and data; inspecting and replaying archived evidence requires no MTEB run.
 

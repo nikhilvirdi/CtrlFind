@@ -11,7 +11,7 @@ MAX_SEQ_LEN = 512
 QUERY_PREFIX = "query: "
 DOC_PREFIX = "passage: "
 
-# Stage 2
+# Execution verification
 DEFAULT_K = 50          # candidates verified per query
 EXEC_TIMEOUT = 1.0      # seconds per candidate
 ADAPT_DEFAULT = False
@@ -22,7 +22,7 @@ EXEC_RESULTS = ARTIFACTS / "exec_results.jsonl"   # from the original full run
 DOC_IDS = ARTIFACTS / "doc_ids.npy"               # maps positions in exec_results to ids
 RESULTS_JSON = ARTIFACTS / "appsretrieval_results.json"
 
-# Versions (P1 and bonus)
+# Version stores
 VERSIONS_DIR = ARTIFACTS / "versions"
 VERSIONS_REPORT = ARTIFACTS / "versions_report.json"
 TRAINING_VERSIONS_DIR = ARTIFACTS / "evaluation_runs" / "training_versions"

@@ -1,7 +1,6 @@
-"""Build or refresh the document index (goal P1: retrieval across versions).
+"""Build or refresh the content-addressed document embedding index.
 
-Embeddings are cached by content hash, so a new version of the codebase
-only re-encodes the snippets that actually changed.
+The cache reuses compatible embeddings for unchanged formatted text.
 
   python index.py                        build or refresh the index
   python index.py --simulate-edits 100   edit 100 random snippets and time the rebuild

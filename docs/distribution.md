@@ -1,5 +1,7 @@
 # Distribution and provenance review
 
+This is the original provenance and exposure review. See [private archival and provisional source release](archival-release.md) for the implemented archive, refreshed visibility check, and scoped source export.
+
 **Reviewed 9 December 2026.** Redistribution is partially resolved, pending rights-holder authorization and permissions. A source-only release is feasible after review and approval. The present repository history and both inspected container images contain material whose redistribution authority has not been established.
 
 ## Proposed project license

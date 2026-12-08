@@ -1,5 +1,7 @@
 # Historical evidence and fresh runs
 
+The [research report](research.md) presents the scientific findings. The [private evidence map](research-evidence.md) connects its study references to the original archive and preserves their historical filenames.
+
 The current tools distinguish historical score inspection, archive validation, archive-only ranking replay, and live evaluation. A fresh evaluation reserves an explicit run directory before loading benchmark data or initializing the model. It records the complete protocol and keeps the embedding cache, verdict checkpoint and results beside that protocol.
 
 ```sh

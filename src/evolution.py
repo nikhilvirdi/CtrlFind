@@ -1,13 +1,8 @@
 """Search a snapshot or the union of its distinct document versions.
 
-All versions share a single pool of entries. An entry is a (doc id, text)
-pair, so a snippet that did not change between versions is one entry that
-belongs to several versions, embedded once and executed once.
-
-Ranking across versions is where the bonus gets hard: a working version and
-a buggy version of the same snippet differ by a single operator, so their
-embeddings are nearly identical. Running them on the example separates
-them, because the buggy one prints the wrong answer.
+The union shares one entry for each document ID and distinct body. Snapshot
+membership determines which entries are eligible. An example may distinguish
+sibling bodies whose embedding scores are close.
 """
 from __future__ import annotations
 
@@ -100,5 +95,8 @@ def rank_newest(cands, scores, history: History):
 
 
 def rank_verified(cands, scores, passed: dict[int, bool]):
-    """Promote example passers, retaining similarity order and its ties."""
+    """Put example passers first and retain similarity order within each group.
+
+    The ordering invariant gives no guarantee of relevance or correctness.
+    """
     return passers_first(rank_similarity(cands, scores), {i for i in passed if passed[i]})

@@ -1,0 +1,11 @@
+CtrlFind
+
+This distribution includes software and documentation developed for CtrlFind.
+The Apache License, Version 2.0 applies to project-owned contributions listed
+in the reviewed release/public-files.tsv in the research repository and its
+LICENSE-SCOPE.tsv counterpart in the source export. See LICENSE for the terms.
+
+For mixed assets, the project grant applies to the project-owned portions.
+The architecture diagram embeds Montserrat and Nunito under the SIL Open
+Font License 1.1. Their copyright notices and license remain in the diagram.
+See docs/third-party-notices.md for external dependencies and attribution.
