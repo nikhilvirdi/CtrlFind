@@ -19,6 +19,7 @@ artifacts/exec_results_live.adapt.jsonl
 
 # Large local caches
 artifacts/emb_cache.npz
+/artifacts/embedding_cache/
 
 # Local untracked research notebooks & specs (preserved locally)
 Problem Statement.pdf

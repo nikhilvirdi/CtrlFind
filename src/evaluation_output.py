@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from .config import ARTIFACTS, EMB_CACHE
+from .config import ARTIFACTS
 
 
 RUN_OUTPUTS = ARTIFACTS / "evaluation_runs"
@@ -33,13 +33,19 @@ def write_report(path: Path, report: dict) -> None:
         raise SystemExit(f"Output already exists: {path}. Choose a fresh path with --output.") from None
 
 
-def evaluation_encoder():
+def evaluation_workspace(protocol_id: str) -> Path:
+    if len(protocol_id) != 64 or any(char not in "0123456789abcdef" for char in protocol_id):
+        raise ValueError("Use a SHA-256 evaluation protocol identity")
+    directory = RUN_OUTPUTS / protocol_id
+    if directory.resolve() != directory:
+        raise SystemExit(f"The evaluation workspace must be a local directory: {directory}")
+    return directory
+
+
+def evaluation_encoder(protocol_id: str):
     from .encoder import E5
 
-    if RUN_OUTPUTS.resolve() != RUN_OUTPUTS:
-        raise SystemExit(f"The evaluation run directory must be a local directory: {RUN_OUTPUTS}")
-    cache_path = RUN_OUTPUTS / EMB_CACHE.name
-    encoder = E5(cache_path=cache_path if cache_path.exists() else EMB_CACHE)
-    # Seed from the historical cache when present, then save only to the run directory.
-    encoder.cache.path = cache_path
-    return encoder
+    path = evaluation_workspace(protocol_id) / "embeddings.npz"
+    if path.is_symlink():
+        raise SystemExit("The evaluation embedding cache cannot be a symlink")
+    return E5(cache_path=path)

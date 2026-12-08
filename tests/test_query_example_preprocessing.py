@@ -8,8 +8,9 @@ import unittest
 import numpy as np
 
 from artifacts.query_example_preprocessing import strip_examples
-from src.cache import EmbeddingCache
-from src.config import DOC_PREFIX, MODEL_NAME, QUERY_PREFIX
+from dataclasses import replace
+from src.cache import DEFAULT_IDENTITY, EmbeddingCache
+from src.config import DOC_PREFIX, QUERY_PREFIX
 from src.encoder import E5
 from src.execute import allows_trailing_padding, parse_example
 
@@ -57,7 +58,8 @@ class ExampleStrippingTests(unittest.TestCase):
         variant = strip_examples(original)
         with tempfile.TemporaryDirectory() as directory:
             e5 = E5.__new__(E5)
-            e5.cache = EmbeddingCache(Path(directory) / "cache.npz", MODEL_NAME)
+            e5.cache = EmbeddingCache(Path(directory) / "cache.npz",
+                                       replace(DEFAULT_IDENTITY, dimensions=1, normalize=False))
             encoded = []
 
             def encode(texts):

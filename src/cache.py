@@ -1,35 +1,115 @@
-"""Content-addressed embedding cache.
-
-Every text is keyed by a hash of (model name, prefixed text). Encoding a
-corpus only runs the model on texts whose hash is not already stored, so
-an edited snippet costs one re-encode and an unchanged corpus costs none.
-This is what makes re-indexing a new code version cheap (goal P1).
-"""
+"""Validated content-addressed storage for compatible embedding vectors."""
 from __future__ import annotations
 
+from dataclasses import asdict, dataclass
 import hashlib
+import json
 from pathlib import Path
+import re
+from tempfile import NamedTemporaryFile
 from typing import Callable, Sequence
+from zipfile import BadZipFile
 
 import numpy as np
 
+from .config import DOC_PREFIX, MAX_SEQ_LEN, MODEL_NAME, QUERY_PREFIX
 
-def text_key(model_name: str, text: str) -> str:
-    return hashlib.sha1(f"{model_name}\x00{text}".encode("utf-8")).hexdigest()
+
+MODEL_REVISION = "f52bf8ec8c7124536f0efb74aca902b2995e5bcd"
+
+
+@dataclass(frozen=True)
+class EmbeddingIdentity:
+    """Semantic compatibility of a vector; run and corpus settings belong elsewhere."""
+
+    schema: int = 2
+    model: str = MODEL_NAME
+    model_revision: str = MODEL_REVISION
+    tokenizer: str = MODEL_NAME
+    tokenizer_revision: str = MODEL_REVISION
+    query_prefix: str = QUERY_PREFIX
+    document_prefix: str = DOC_PREFIX
+    preprocessing: str = "raw-text-with-prefix"
+    max_length: int = MAX_SEQ_LEN
+    truncation: str = "right-with-special-tokens"
+    pooling: str = "attention-mask-mean"
+    normalize: bool = True
+    dimensions: int = 768
+    dtype: str = "float32"
+    inference: str = "sentence-transformers/torch/cpu/float32/eval"
+
+    def __post_init__(self) -> None:
+        if self.schema != 2 or self.dtype != "float32":
+            raise ValueError("Unsupported embedding cache schema or dtype")
+        if type(self.dimensions) is not int or self.dimensions <= 0:
+            raise ValueError("Embedding dimensions must be a positive integer")
+        if type(self.max_length) is not int or self.max_length <= 0:
+            raise ValueError("Maximum sequence length must be a positive integer")
+        if type(self.normalize) is not bool:
+            raise ValueError("Normalization must be a boolean")
+        for revision in (self.model_revision, self.tokenizer_revision):
+            if not re.fullmatch("[0-9a-f]{40}", revision):
+                raise ValueError("Embedding revisions must be exact Git commit IDs")
+        for name in ("model", "tokenizer", "preprocessing", "truncation", "pooling", "inference"):
+            if not isinstance(getattr(self, name), str) or not getattr(self, name):
+                raise ValueError(f"Missing embedding identity field: {name}")
+        if not isinstance(self.query_prefix, str) or not isinstance(self.document_prefix, str):
+            raise ValueError("Embedding prefixes must be strings")
+
+    def metadata(self) -> str:
+        return json.dumps(asdict(self), sort_keys=True, separators=(",", ":"))
+
+    @property
+    def fingerprint(self) -> str:
+        return hashlib.sha256(self.metadata().encode("utf-8")).hexdigest()
+
+
+DEFAULT_IDENTITY = EmbeddingIdentity()
+
+
+def text_key(namespace: str, text: str) -> str:
+    return hashlib.sha256(f"{namespace}\x00{text}".encode("utf-8")).hexdigest()
 
 
 class EmbeddingCache:
-    def __init__(self, path: Path, model_name: str):
+    def __init__(self, path: Path, identity: EmbeddingIdentity = DEFAULT_IDENTITY):
         self.path = Path(path)
-        self.model_name = model_name
+        self.identity = identity
+        self._namespace = identity.fingerprint
         self._index: dict[str, int] = {}
         self._vecs: list[np.ndarray] = []
         self.dirty = False
         if self.path.exists():
-            z = np.load(self.path, allow_pickle=False)
-            keys, vecs = z["keys"], z["vecs"]
-            self._vecs = [vecs]
-            self._index = {k: i for i, k in enumerate(keys.tolist())}
+            self._load()
+
+    def _check_vectors(self, vectors: np.ndarray, count: int) -> None:
+        if vectors.shape != (count, self.identity.dimensions) or vectors.dtype != self.identity.dtype:
+            raise ValueError("Embedding dimensions or dtype do not match the encoder")
+        if not np.isfinite(vectors).all():
+            raise ValueError("Embedding contains a non-finite value")
+        if self.identity.normalize and not np.allclose(np.linalg.norm(vectors, axis=1), 1, atol=1e-4):
+            raise ValueError("Embedding vectors are not unit normalized")
+
+    def _load(self) -> None:
+        try:
+            with np.load(self.path, allow_pickle=False) as archive:
+                if sorted(archive.files) != ["keys", "metadata", "vecs"]:
+                    raise ValueError("Missing or unexpected cache fields")
+                metadata = archive["metadata"]
+                if metadata.shape != () or metadata.dtype.kind != "U" or metadata.item() != self.identity.metadata():
+                    raise ValueError("Incompatible or malformed embedding identity")
+                keys = archive["keys"]
+                if keys.ndim != 1 or keys.dtype.kind != "U":
+                    raise ValueError("Invalid cache key array")
+                index = {key: i for i, key in enumerate(keys.tolist())}
+                if len(index) != len(keys) or any(not re.fullmatch("[0-9a-f]{64}", key) for key in index):
+                    raise ValueError("Duplicate or malformed embedding keys")
+                vectors = archive["vecs"]
+                self._check_vectors(vectors, len(keys))
+        except (BadZipFile, EOFError, TypeError, ValueError) as exc:
+            raise ValueError(f"Cannot use embedding cache {self.path}: {exc}") from exc
+        self._index = index
+        self._vecs = [vectors]
 
     def __len__(self) -> int:
         return len(self._index)
@@ -37,44 +117,35 @@ class EmbeddingCache:
     def _matrix(self) -> np.ndarray:
         if len(self._vecs) > 1:
             self._vecs = [np.concatenate(self._vecs, axis=0)]
-        return self._vecs[0] if self._vecs else np.zeros((0, 0), dtype=np.float32)
+        if self._vecs:
+            return self._vecs[0]
+        return np.empty((0, self.identity.dimensions), dtype=self.identity.dtype)
 
     def get_many(
-        self,
-        texts: Sequence[str],
-        encode_fn: Callable[[list[str]], np.ndarray],
+        self, texts: Sequence[str], encode_fn: Callable[[list[str]], np.ndarray]
     ) -> tuple[np.ndarray, int]:
-        """Return embeddings for texts, encoding only the misses.
-
-        Returns (embeddings, number_of_newly_encoded_texts).
-        """
-        keys = [text_key(self.model_name, t) for t in texts]
-        missing, seen = [], set()
-        for k, t in zip(keys, texts):
-            if k not in self._index and k not in seen:
-                missing.append((k, t))
-                seen.add(k)
-
+        """Return vectors in request order, encoding each distinct missing text once."""
+        keys = [text_key(self._namespace, text) for text in texts]
+        missing = {key: text for key, text in zip(keys, texts) if key not in self._index}
         if missing:
-            new = np.asarray(encode_fn([t for _, t in missing]), dtype=np.float32)
+            vectors = np.asarray(encode_fn(list(missing.values())))
+            self._check_vectors(vectors, len(missing))
             start = len(self._index)
-            for offset, (k, _) in enumerate(missing):
-                self._index[k] = start + offset
-            self._vecs.append(new)
+            self._index.update((key, i) for i, key in enumerate(missing, start))
+            self._vecs.append(vectors)
             self.dirty = True
-
-        mat = self._matrix()
-        return mat[[self._index[k] for k in keys]], len(missing)
+        return self._matrix()[[self._index[key] for key in keys]], len(missing)
 
     def save(self) -> None:
         if not self.dirty:
             return
-        mat = self._matrix()
-        keys = np.empty(len(self._index), dtype=object)
-        for k, i in self._index.items():
-            keys[i] = k
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_name(self.path.stem + ".tmp.npz")
-        np.savez(tmp, keys=keys.astype(str), vecs=mat)
-        tmp.replace(self.path)
-        self.dirty = False
+        with NamedTemporaryFile(dir=self.path.parent, suffix=".npz", delete=False) as handle:
+            temp = Path(handle.name)
+        try:
+            np.savez(temp, metadata=self.identity.metadata(),
+                     keys=np.asarray(list(self._index), dtype="U64"), vecs=self._matrix())
+            temp.replace(self.path)
+            self.dirty = False
+        finally:
+            temp.unlink(missing_ok=True)

@@ -73,19 +73,19 @@ class LiveCheckpointTests(unittest.TestCase):
             return contents + b"\n# previous runner" if path.name == "_windows_job.py" else contents
 
         with tempfile.TemporaryDirectory() as directory:
-            live = LiveExecReranker.__new__(LiveExecReranker)
-            live.checkpoint = Path(directory) / "verdicts.jsonl"
-            live.k, live.timeout, live.doc_text = 1, 1, {"a": "print(1)"}
-            with patch.object(SearchEncoderWrapper, "search", side_effect=lambda *a, **kw: {"q": {"a": .8}}):
+            live = LiveExecReranker(SimpleNamespace(mteb_model_meta=None),
+                                    Path(directory) / "verdicts.jsonl", k=2)
+            live.doc_text = {"a": "print(0)", "b": "print(1)"}
+            with patch.object(SearchEncoderWrapper, "search", return_value={"q": {"a": .8, "b": .4}}):
                 with (patch.object(Path, "read_bytes", previous_source),
-                      patch("src.mteb_wrappers.verify", return_value=[execute.VerificationOutcome.FAIL])):
-                    self.assertEqual(live.search(query), {"q": {"a": .8}})
+                      patch("src.mteb_wrappers.verify", return_value=[execute.VerificationOutcome.FAIL] * 2)):
+                    self.assertEqual(list(live.search(query)["q"]), ["a", "b"])
                 current = live.search(query)
-                self.assertGreater(current["q"]["a"], .8)
+                self.assertEqual(list(current["q"]), ["b", "a"])
                 with patch("src.mteb_wrappers.verify", side_effect=AssertionError("cache miss")):
                     self.assertEqual(live.search(query), current)
             records = [json.loads(line) for line in live.checkpoint.read_text(encoding="utf-8").splitlines() if line]
-            self.assertEqual([record["passer_ids"] for record in records], [[], ["a"]])
+            self.assertEqual([record["passer_ids"] for record in records], [[], ["b"]])
             self.assertEqual(records[0].keys(), records[1].keys())
             self.assertNotEqual(records[0]["verification_key"], records[1]["verification_key"])
 
@@ -123,7 +123,7 @@ class LiveCheckpointTests(unittest.TestCase):
         query = {"id": ["q"], "text": [sample]}
         hits = {"a": 0.8, "b": 0.3}
         with tempfile.TemporaryDirectory() as directory:
-            live = LiveExecReranker.__new__(LiveExecReranker)
+            live = LiveExecReranker(SimpleNamespace(mteb_model_meta=None), Path(directory) / "verdicts.jsonl")
             live.checkpoint = Path(directory) / "verdicts.jsonl"
             live.k, live.timeout = 2, 1
             live.doc_text = {"a": "print(0)", "b": "print(1)"}
@@ -171,7 +171,7 @@ class DemoVerificationTests(unittest.TestCase):
     def test_query_source_and_policy_are_used_without_loading_demo_dataset(self):
         import numpy as np
 
-        from src.evolution import rank_verified
+        from src.ranking import passers_first, similarity_order
 
         demo = Path(__file__).resolve().parents[1] / "demo.py"
         tree = ast.parse(demo.read_text(encoding="utf-8"), filename=str(demo))
@@ -182,8 +182,9 @@ class DemoVerificationTests(unittest.TestCase):
             POOL_EMB=np.array([[0.8], [0.3]]), POOL_TEXT=["print('1 \\n2')", "print('1\\n2')"],
             parse_example=execute.parse_example, allows_trailing_padding=execute.allows_trailing_padding,
             verify=execute.verify, VerificationOutcome=execute.VerificationOutcome,
-            rank_verified=rank_verified, _VERDICTS={}, QID_BY_TEXT={}, SHOW=2,
-            _card=lambda rank, i, score, verdict, was, gold: f"{i}:{verdict} ",
+            passers_first=passers_first, similarity_order=similarity_order, TIE_KEYS={0: "d0", 1: "d1"},
+            _VERDICTS={}, SHOW=2,
+            _card=lambda rank, i, score, verdict, was: f"{i}:{verdict} ",
         )
         exec(compile(ast.Module(body=[search], type_ignores=[]), demo, "exec"), scope)
         run = scope["search"]
@@ -205,25 +206,3 @@ class DemoVerificationTests(unittest.TestCase):
                 self.assertIn("Execution could not verify 1 candidate", stats)
                 self.assertEqual(cards, "1:passed 0:unavailable ")
             self.assertEqual(functions["verify"].call_count, 2)
-
-
-class EvaluationModeTests(unittest.TestCase):
-    def test_live_mode_cannot_return_a_preexisting_mteb_score(self):
-        import mteb
-
-        import evaluate
-
-        stop = RuntimeError("evaluation intercepted before loading data")
-        fake_encoder = SimpleNamespace(device="cpu", cache={}, batch_size=2)
-        with (
-            patch.object(sys, "argv", ["evaluate.py", "--mode", "full"]),
-            patch.object(evaluate, "evaluation_encoder", return_value=fake_encoder),
-            patch("src.mteb_wrappers.E5Encoder"),
-            patch("src.mteb_wrappers.LiveExecReranker"),
-            patch.object(mteb, "get_task"),
-            patch.object(mteb, "evaluate", side_effect=stop) as run,
-            redirect_stdout(StringIO()),
-        ):
-            with self.assertRaisesRegex(RuntimeError, "intercepted"):
-                evaluate.main()
-            self.assertIsNone(run.call_args.kwargs["cache"])

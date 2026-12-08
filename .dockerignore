@@ -9,10 +9,5 @@
 !src/encoder.py
 !src/evolution.py
 !src/execute.py
+!src/ranking.py
 !src/versions.py
-!artifacts/versions/bugs.json
-!artifacts/versions/log.json
-!artifacts/versions/objects.jsonl
-!artifacts/versions/refs/v1.json
-!artifacts/versions/refs/v2.json
-!artifacts/versions/refs/v3.json

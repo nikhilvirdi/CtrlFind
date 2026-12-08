@@ -1,87 +1,189 @@
-"""Produce the MTEB results file for AppsRetrieval.
-
-  python evaluate.py --mode cached     replay historical verdicts without exit-code provenance
-  python evaluate.py --mode full       run stage 2 live (hours on CPU, resumable)
-  python evaluate.py --mode baseline   stage 1 only
-
-Writes a new report in artifacts/evaluation_runs/ or at --output.
-"""
+"""Inspect historical evidence, replay training archives, or run a partitioned evaluation."""
 from __future__ import annotations
 
 import argparse
-import json
+from collections import Counter
+from importlib.metadata import version
 from pathlib import Path
-import time
+import locale
+import os
+import platform
+import sys
 
-import numpy as np
+from src.config import ADAPT_LIMIT, DATASET, DEFAULT_K, EXEC_TIMEOUT
+from src.data import Apps, DATASET_REVISION, load_heldout, load_training
+from src.encoder import encoder_identity
+from src.evaluation_archive import historical_scores, replay_training_archive
+from src.evaluation_output import evaluation_encoder, evaluation_workspace, report_path, write_report
+from src.ranking import METRIC_VERSION, RANKING_VERSION, mean_metrics, retrieval_metrics, similarity_order
 
-from src.config import ADAPT_DEFAULT, ARTIFACTS, DEFAULT_K, DOC_IDS, EXEC_RESULTS
-from src.evaluation_output import evaluation_encoder, report_path, write_report
+
+AUTHORIZATION = f"{DATASET}@{DATASET_REVISION}:test"
+POLICIES = ("similarity", "k50", "k200", "adapt")
 
 
-def load_cached_verdicts() -> dict[str, set[str]]:
-    """Read stage 2 verdicts. Accepts both record formats:
-    {"qid", "passer_ids": [doc ids]} and the original {"qid", "passers": [positions]}.
-    """
-    doc_ids = np.load(DOC_IDS, allow_pickle=True) if DOC_IDS.exists() else None
-    out: dict[str, set[str]] = {}
-    for line in EXEC_RESULTS.open(encoding="utf-8"):
-        rec = json.loads(line)
-        if "passer_ids" in rec:
-            ids = rec["passer_ids"]
+def protocol(apps: Apps, partition: str, policy: str, workers: int, image: str | None) -> dict:
+    root = Path(__file__).resolve().parent
+    sources = ["evaluate.py", "src/data.py", "src/cache.py", "src/encoder.py", "src/config.py",
+               "src/ranking.py", "src/evaluation_output.py"]
+    if policy != "similarity":
+        sources += ["src/mteb_wrappers.py", "src/execute.py", "src/evaluation_runner.py"]
+    return {
+        "schema": 1, "dataset": DATASET, "dataset_revision": DATASET_REVISION, "partition": partition,
+        "corpus_sha256": identity_digest(list(zip(apps.doc_ids, apps.doc_texts, apps.retrieval_texts, strict=True))),
+        "queries_sha256": identity_digest(list(zip(apps.query_ids, apps.query_texts, strict=True))),
+        "qrels_sha256": identity_digest(apps.qrels),
+        "encoder": encoder_identity().metadata(), "verification": policy,
+        "depth": {"similarity": 0, "k50": DEFAULT_K, "k200": ADAPT_LIMIT,
+                  "adapt": [DEFAULT_K, ADAPT_LIMIT]}[policy],
+        "timeout_seconds": EXEC_TIMEOUT if image else None, "workers": workers if image else None,
+        "worker_image": image, "ranking": RANKING_VERSION, "metrics": METRIC_VERSION,
+        "cutoffs": [10, 50, 100, 200],
+        "evidence": "first-supported-dashed-stdin-stdout-example",
+        "comparison": "exit-zero-stripped-stdout-scoped-integer-line-padding",
+        "incomplete_policy": "similarity-fallback-withhold-official-aggregate",
+        "checkpoint_policy": "retry-timeouts-resume-complete-pass-fail-only",
+        "embedding_cache_policy": "validated-protocol-local-no-historical-seed",
+        "runtime": {"python": sys.version, "platform": platform.platform(), "machine": platform.machine(),
+                    "cpu_threads": os.cpu_count(), "locale_encoding": locale.getpreferredencoding(False),
+                    "utf8_mode": sys.flags.utf8_mode,
+                    "inference_environment": {name: os.environ.get(name) for name in
+                                              ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS")},
+                    "dependencies": {name: version(name) for name in
+                                     ("numpy", "torch", "sentence-transformers", "transformers",
+                                      "tokenizers", "huggingface-hub", "pyarrow", "mteb")}},
+        "source_sha256": {name: file_digest(root / name) for name in sources},
+    }
+
+
+def file_digest(path: Path) -> str:
+    from hashlib import file_digest as digest
+
+    with path.open("rb") as handle:
+        return digest(handle, "sha256").hexdigest()
+
+
+def identity_digest(value: object) -> str:
+    import hashlib
+    import json
+
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"),
+                                     allow_nan=False).encode("ascii")).hexdigest()
+
+
+def live_report(apps: Apps, partition: str, policy: str, workers: int, runner=None) -> dict:
+    manifest = protocol(apps, partition, policy, workers, runner.image if runner else None)
+    run_id = identity_digest(manifest)
+    encoder = evaluation_encoder(run_id)
+    docs, doc_misses = encoder.encode_docs(apps.retrieval_texts)
+    queries, query_misses = encoder.encode_queries(apps.query_texts)
+    encoder.save()
+    session = None
+    if policy != "similarity":
+        from src.mteb_wrappers import VerificationSession
+
+        checkpoint = evaluation_workspace(run_id) / "candidate_verdicts.jsonl"
+        if checkpoint.is_symlink():
+            raise ValueError("A verification checkpoint cannot be a symlink")
+        session = VerificationSession(checkpoint, dict(zip(apps.doc_ids, apps.doc_texts, strict=True)),
+                                      protocol_id=run_id, workers=workers,
+                                      k=ADAPT_LIMIT if policy == "k200" else DEFAULT_K,
+                                      adapt=policy == "adapt", verifier=runner)
+    result = {"kind": "live_evaluation", "protocol_id": run_id, "protocol": manifest,
+              "denominator": len(apps.query_ids), "queries": {},
+              "encoded": {"documents": doc_misses, "queries": query_misses}}
+    from src.mteb_wrappers import FatalVerificationError, verification_report
+
+    fatal = False
+    for qid, statement, vector in zip(apps.query_ids, apps.query_texts, queries, strict=True):
+        if fatal:
+            order, audit = [], verification_report("skipped", "run_stopped")
         else:
-            if doc_ids is None:
-                raise SystemExit(f"{DOC_IDS} is needed to read position-based results")
-            ids = [str(doc_ids[i]) for i in rec["passers"]]
-        if ids:
-            out[rec["qid"]] = set(ids)
-    return out
+            hits = dict(zip(apps.doc_ids, map(float, docs @ vector), strict=True))
+            if session is None:
+                order, audit = similarity_order(hits), verification_report("skipped", "similarity_only")
+            else:
+                try:
+                    order, audit = session.rerank(qid, statement, hits)
+                except FatalVerificationError as exc:
+                    order, audit, fatal = [], exc.audit, True
+        result["queries"][qid] = {"verification": audit, "top": order[:200],
+                                  "metrics": retrieval_metrics(order, apps.qrels[qid]) if order else None}
+    reports = list(result["queries"].values())
+    audits = [row["verification"] for row in reports]
+    attempted, reused = Counter(), Counter()
+    for audit in audits:
+        (reused if audit["reused"] else attempted).update(audit["counts"])
+    result["verification"] = {
+        "query_statuses": dict(Counter(audit["status"] for audit in audits)),
+        "attempted": sum(audit["attempted"] for audit in audits),
+        "reused": sum(audit["reused"] for audit in audits),
+        "attempted_outcomes": dict(attempted), "reused_outcomes": dict(reused),
+        "unresolved_submissions": sum(len(audit.get("unresolved_batch_ids", [])) for audit in audits),
+    }
+    result["status"] = "fatal" if fatal else "incomplete" if any(
+        audit["status"] == "incomplete" for audit in audits) else "complete"
+    if not fatal:
+        metrics = [row["metrics"] for row in reports]
+        aggregate = mean_metrics(metrics)
+        result["diagnostic_all_query_metrics"] = aggregate if result["status"] == "incomplete" else None
+        result["metrics"] = aggregate if result["status"] == "complete" else None
+    else:
+        result["metrics"] = None
+    return result
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--mode", choices=["cached", "full", "baseline"], required=True)
-    ap.add_argument("--k", type=int, default=DEFAULT_K)
-    ap.add_argument("--adapt", action="store_true", default=ADAPT_DEFAULT,
-                    help="Verify ranks 51–200 only when none of the first 50 passes")
-    ap.add_argument("--output", type=Path, help="Path to a new JSON report")
-    args = ap.parse_args()
-    if args.adapt and (args.mode != "full" or args.k != DEFAULT_K):
-        ap.error("--adapt requires --mode full and --k 50")
-    policy = "full_adapt" if args.adapt else args.mode
-    output = report_path(ap, args.output, f"appsretrieval_{policy}.json")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mode", choices=("inspect", "cached", "replay", "training", "heldout"), required=True)
+    parser.add_argument("--policy", choices=POLICIES)
+    parser.add_argument("--authorize", help="Exact dataset, revision, and partition for held-out evaluation")
+    parser.add_argument("--replicate", type=int, choices=(1, 2))
+    parser.add_argument("--worker-image", help="Local offline Linux worker image ID")
+    parser.add_argument("--workers", type=int)
+    parser.add_argument("--output", type=Path)
+    args = parser.parse_args()
+    live = args.mode in ("training", "heldout")
+    if not live and any(option is not None for option in
+                        (args.policy, args.authorize, args.worker_image, args.workers)):
+        parser.error("Live evaluation options require --mode training or heldout")
+    if args.mode == "heldout" and args.authorize != AUTHORIZATION:
+        parser.error(f"Held-out evaluation requires --authorize {AUTHORIZATION}")
+    if args.mode != "heldout" and args.authorize is not None:
+        parser.error("--authorize is only accepted with --mode heldout")
+    if (args.mode == "replay") != (args.replicate is not None):
+        parser.error("Archive replay requires --mode replay --replicate 1 or 2")
+    policy = args.policy or "k50"
+    if live and (policy != "similarity") != (args.worker_image is not None):
+        parser.error("Verification policies require --worker-image. Similarity-only does not use it.")
+    workers = args.workers if args.workers is not None else 12
+    if not 1 <= workers <= 12 or (args.workers is not None and policy == "similarity"):
+        parser.error("Use 1 to 12 verification workers")
+    filename = f"appsretrieval_{args.mode}_{policy}.json" if live else f"appsretrieval_{args.mode}.json"
+    output = report_path(parser, args.output, filename) if live or args.output else None
+    if live:
+        from src.evaluation_runner import OfflineVerifier
 
-    import mteb
-    from src.mteb_wrappers import (CachedExecReranker, E5Encoder,
-                                   LiveExecReranker)
-
-    e5 = evaluation_encoder()
-    print(f"device: {e5.device}, cached embeddings: {len(e5.cache)}")
-
-    if args.mode == "baseline":
-        model = E5Encoder(e5, "prism/e5-base-v2-baseline")
-    elif args.mode == "cached":
-        verdicts = load_cached_verdicts()
-        print(f"historical replay without exit-code provenance: {len(verdicts)} queries with passing snippets")
-        model = CachedExecReranker(E5Encoder(e5, "prism/e5-base-v2-exec-rerank"), verdicts)
+        try:
+            runner = OfflineVerifier(args.worker_image) if args.worker_image else None
+        except ValueError as exc:
+            parser.error(str(exc))
+        apps = load_training() if args.mode == "training" else load_heldout(authorized=True)
+        report = live_report(apps, "train" if args.mode == "training" else "test", policy, workers, runner)
+    elif args.mode == "replay":
+        report = replay_training_archive(args.replicate)
     else:
-        suffix = "-adapt" if args.adapt else ""
-        model = LiveExecReranker(E5Encoder(e5, f"prism/e5-base-v2-exec-rerank-live{suffix}"),
-                                 ARTIFACTS / "exec_results_live.jsonl", k=args.k, adapt=args.adapt)
-
-    t0 = time.time()
-    # Full mode resumes candidate checks from its own checkpoint, not an old MTEB score.
-    cache_options = {"cache": None} if args.mode == "full" else {}
-    result = mteb.evaluate(model, [mteb.get_task("AppsRetrieval")],
-                           encode_kwargs={"batch_size": e5.batch_size}, **cache_options)
-    elapsed = time.time() - t0
-
-    out = list(result.task_results)[0].to_dict()
-    s = out["scores"]["test"][0]
-    print(f"\nNDCG@10 {s['ndcg_at_10']*100:.2f}   MRR@10 {s['mrr_at_10']*100:.2f}   ({elapsed:.0f}s)")
-
-    write_report(output, out)
-    print(f"wrote {output}")
+        report = historical_scores()
+    if output:
+        write_report(output, report)
+        print(f"Wrote {output}")
+    elif args.mode == "replay":
+        print(f"Replayed {report['queries']} archived training queries for replicate {args.replicate}")
+    else:
+        print(f"Historical NDCG@10 {report['ndcg_at_10'] * 100:.2f}   "
+              f"MRR@10 {report['mrr_at_10'] * 100:.2f}")
+    if report.get("status") in ("incomplete", "fatal"):
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

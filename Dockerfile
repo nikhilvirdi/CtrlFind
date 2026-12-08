@@ -8,9 +8,7 @@ COPY requirements-demo.txt .
 RUN pip install --no-cache-dir -r requirements-demo.txt
 
 COPY demo.py .
-COPY src/__init__.py src/cache.py src/config.py src/data.py src/encoder.py src/evolution.py src/execute.py src/versions.py src/
-COPY artifacts/versions/bugs.json artifacts/versions/log.json artifacts/versions/objects.jsonl artifacts/versions/
-COPY artifacts/versions/refs/v1.json artifacts/versions/refs/v2.json artifacts/versions/refs/v3.json artifacts/versions/refs/
+COPY src/__init__.py src/cache.py src/config.py src/data.py src/encoder.py src/evolution.py src/execute.py src/ranking.py src/versions.py src/
 
 ENV HOST=0.0.0.0
 EXPOSE 7860

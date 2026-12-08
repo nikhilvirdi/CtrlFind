@@ -25,3 +25,4 @@ RESULTS_JSON = ARTIFACTS / "appsretrieval_results.json"
 # Versions (P1 and bonus)
 VERSIONS_DIR = ARTIFACTS / "versions"
 VERSIONS_REPORT = ARTIFACTS / "versions_report.json"
+TRAINING_VERSIONS_DIR = ARTIFACTS / "evaluation_runs" / "training_versions"

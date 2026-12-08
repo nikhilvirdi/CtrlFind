@@ -11,9 +11,11 @@ from __future__ import annotations
 import hashlib
 import json
 import locale
+import math
 import os
 import sys
 from pathlib import Path
+from typing import Callable, Sequence
 
 from mteb.models.abs_encoder import AbsEncoder
 from mteb.models.model_meta import ModelMeta
@@ -21,6 +23,8 @@ from mteb.models.search_wrappers import SearchEncoderWrapper
 from mteb.types import PromptType
 
 from . import execute
+from .cache import DEFAULT_IDENTITY
+from .ranking import passers_first, similarity_order
 from .config import ADAPT_DEFAULT, ADAPT_LIMIT, DEFAULT_K, EXEC_TIMEOUT
 from .encoder import E5
 from .execute import VerificationOutcome, allows_trailing_padding, parse_example, verify
@@ -30,7 +34,7 @@ def make_meta(name: str) -> ModelMeta:
     # loader and memory_usage_mb are required in mteb 2.21. A missing meta
     # lets evaluation run and then crashes in the result cache.
     return ModelMeta(
-        name=name, revision="1", release_date="2026-09-24",
+        name=name, revision=DEFAULT_IDENTITY.model_revision, release_date="2026-09-24",
         languages=["eng-Latn"], loader=None, memory_usage_mb=418,
         n_parameters=110_000_000, max_tokens=512, embed_dim=768,
         license="mit", open_weights=True, public_training_code=None,
@@ -58,197 +62,204 @@ class E5Encoder(AbsEncoder):
         return emb
 
 
-def _boost(hits: dict, passed_ids) -> None:
-    """Move passing docs above everything else, keeping relative order."""
-    if not passed_ids or not hits:
-        return
-    boost = max(hits.values()) + 1.0
-    for d in passed_ids:
-        if d in hits:
-            hits[d] = boost + hits[d]
+CHECKPOINT_SCHEMA = 2
 
 
-class CachedExecReranker(SearchEncoderWrapper):
-    """Applies stage 2 verdicts recorded by an earlier full run."""
+def _digest(payload: object) -> str:
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(encoded.encode("ascii")).hexdigest()
 
-    def __init__(self, model, passed_by_qid: dict[str, set[str]]):
-        super().__init__(model)
-        self.passed = passed_by_qid
 
-    def search(self, queries, **kw):
-        results = super().search(queries, **kw)
-        for qid, hits in results.items():
-            _boost(hits, self.passed.get(qid))
-        return results
+class IncompleteEvaluationError(RuntimeError):
+    """At least one query has missing candidate observations."""
+
+
+class FatalVerificationError(execute.VerificationInfrastructureError):
+    """Preserve observed counts when a runner cannot finish a batch safely."""
+
+    def __init__(self, qid: str, audit: dict):
+        super().__init__(f"Verification stopped during query {qid}")
+        self.audit = audit
+
+
+def verification_report(status: str, reason: str, ids: Sequence[str] = (),
+                        outcomes: Sequence[VerificationOutcome] = (), *, reused: bool = False) -> dict:
+    return {
+        "status": status,
+        "reason": reason,
+        "attempted": 0 if reused else len(ids),
+        "reused": len(ids) if reused else 0,
+        "attempted_ids": list(ids),
+        "outcomes": [result.value for result in outcomes],
+        "counts": {result.value: outcomes.count(result) for result in VerificationOutcome},
+    }
+
+
+class VerificationSession:
+    """Run a fixed or adaptive policy against supplied, complete similarity scores.
+
+    Checkpoints store complete PASS/FAIL waves only. A timeout is a measured
+    nonpass within this run. A new run retries the entire affected query.
+    """
+
+    def __init__(self, checkpoint: Path, documents: dict[str, str], *, protocol_id: str,
+                 k: int = DEFAULT_K, adapt: bool = False, workers: int | None = None,
+                 timeout: float = EXEC_TIMEOUT, verifier: Callable | None = None):
+        self.workers = (os.cpu_count() or 2) if workers is None else workers
+        if type(k) is not int or k < 1 or (adapt and k != DEFAULT_K):
+            raise ValueError("Use positive verification depth, with K50 for ADAPT")
+        if type(self.workers) is not int or self.workers < 1 or not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError("Use positive workers and a finite positive timeout")
+        if not isinstance(protocol_id, str) or not protocol_id:
+            raise ValueError("A verification protocol identity is required")
+        self.checkpoint = Path(checkpoint)
+        self.documents = documents
+        self.k, self.adapt, self.timeout = k, adapt, timeout
+        self.verifier = verify if verifier is None else verifier
+        runner = Path(execute.__file__)
+        sources = [runner, Path(__file__)]
+        if os.name == "nt":
+            sources.append(runner.with_name("_windows_job.py"))
+        self.settings_key = _digest({
+            "schema": CHECKPOINT_SCHEMA, "protocol": protocol_id,
+            "policy": "adaptive" if adapt else "fixed", "depth": k, "timeout": timeout,
+            "workers": self.workers, "platform": sys.platform, "python": sys.version,
+            "executable": sys.executable, "encoding": locale.getpreferredencoding(False),
+            "utf8_mode": sys.flags.utf8_mode, "environment": _digest(dict(os.environ)),
+            "source": {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sources},
+        })
+        self.saved: dict[str, dict] = {}
+        if self.checkpoint.exists():
+            with self.checkpoint.open("rb") as stream:
+                for line in stream:
+                    try:
+                        row = json.loads(line)
+                    except (UnicodeError, ValueError):
+                        continue
+                    if (isinstance(row, dict) and row.get("schema") == CHECKPOINT_SCHEMA
+                            and isinstance(row.get("verification_key"), str)):
+                        self.saved[row["verification_key"]] = row
+
+    def _resume(self, key: str, qid: str, candidates: list[str]) -> list[VerificationOutcome] | None:
+        row = self.saved.get(key)
+        if row is None or row.get("qid") != qid:
+            return None
+        ids, values = row.get("attempted_ids"), row.get("outcomes")
+        if not isinstance(ids, list) or not isinstance(values, list) or len(ids) != len(values):
+            return None
+        if not ids or ids != candidates[:len(ids)] or len(ids) > len(candidates):
+            return None
+        if any(v not in ("PASS", "FAIL") for v in values):
+            return None
+        passers = [did for did, outcome in zip(ids, values) if outcome == "PASS"]
+        if passers != row.get("passer_ids") or row.get("receipt") != _digest((key, ids, values)):
+            return None
+        required = self.k if self.adapt and "PASS" in values[:self.k] else len(candidates)
+        if len(ids) != min(required, len(candidates)):
+            return None
+        return [VerificationOutcome(v) for v in values]
+
+    def _save(self, key: str, qid: str, ids: list[str], outcomes: list[VerificationOutcome]) -> None:
+        values = [result.value for result in outcomes]
+        row = {
+            "schema": CHECKPOINT_SCHEMA, "verification_key": key, "qid": qid,
+            "attempted_ids": ids, "outcomes": values,
+            "passer_ids": [did for did, result in zip(ids, outcomes) if result is VerificationOutcome.PASS],
+            "receipt": _digest((key, ids, values)),
+        }
+        self.checkpoint.parent.mkdir(parents=True, exist_ok=True)
+        with self.checkpoint.open("a", encoding="utf-8") as stream:
+            # A partial previous line must not consume a newly completed record.
+            stream.write("\n" + json.dumps(row) + "\n")
+        self.saved[key] = row
+
+    def rerank(self, qid: str, query: str, hits: dict[str, float], *,
+               tie_keys: dict[str, tuple[str, str]] | None = None) -> tuple[list[str], dict]:
+        ordered = similarity_order(hits, tie_keys=tie_keys)
+        example = parse_example(query)
+        if example is None or not ordered:
+            reason = "no_supported_example" if example is None else "empty_pool"
+            return ordered, verification_report("skipped", reason)
+
+        padding = allows_trailing_padding(query)
+        candidates = ordered[:ADAPT_LIMIT if self.adapt else self.k]
+        key = _digest((self.settings_key, qid, example, padding,
+                       [(did, self.documents[did]) for did in candidates]))
+        outcomes = self._resume(key, qid, candidates)
+        reused = outcomes is not None
+        if outcomes is None:
+            outcomes = []
+            for wave in (candidates[:self.k], candidates[self.k:]):
+                if not wave:
+                    continue
+                try:
+                    observed = self.verifier([self.documents[d] for d in wave], example, self.timeout,
+                                             workers=self.workers, allow_trailing_padding=padding, detailed=True)
+                    if len(observed) != len(wave) or not all(isinstance(v, VerificationOutcome) for v in observed):
+                        raise execute.VerificationInfrastructureError("Incomplete or invalid verifier response")
+                except execute.VerificationInfrastructureError as exc:
+                    audit = verification_report("fatal", "runner_failure", candidates[:len(outcomes)], outcomes)
+                    audit["unresolved_batch_ids"] = wave
+                    raise FatalVerificationError(qid, audit) from exc
+                outcomes.extend(observed)
+                if VerificationOutcome.INFRASTRUCTURE_ERROR in observed:
+                    return ordered, verification_report("incomplete", "infrastructure_error",
+                                           candidates[:len(outcomes)], outcomes)
+                if VerificationOutcome.PASS in observed:
+                    break
+            if VerificationOutcome.TIMEOUT not in outcomes:
+                self._save(key, qid, candidates[:len(outcomes)], outcomes)
+        attempted = candidates[:len(outcomes)]
+        passed = {did for did, result in zip(attempted, outcomes) if result is VerificationOutcome.PASS}
+        return passers_first(ordered, passed), verification_report("complete", "verified", attempted, outcomes, reused=reused)
 
 
 class LiveExecReranker(SearchEncoderWrapper):
-    """Runs stage 2 for real. Resumable through a JSONL checkpoint."""
+    """MTEB adapter. A partial verification run cannot produce a benchmark score."""
 
-    adapt = ADAPT_DEFAULT
-
-    def __init__(self, model, checkpoint: Path, k: int = DEFAULT_K,
-                 timeout: float = EXEC_TIMEOUT, *, adapt: bool = ADAPT_DEFAULT):
+    def __init__(self, model, checkpoint: Path, k: int = DEFAULT_K, timeout: float = EXEC_TIMEOUT,
+                 *, adapt: bool = ADAPT_DEFAULT, workers: int | None = None, protocol_id: str = "mteb-local"):
         super().__init__(model)
         self.checkpoint = Path(checkpoint)
+        if k < 1 or (adapt and k != DEFAULT_K):
+            raise ValueError("Use positive verification depth, with K50 for ADAPT")
         if adapt:
-            if k != DEFAULT_K:
-                raise ValueError("ADAPT requires the fixed 50/200 candidate policy")
             self.checkpoint = self.checkpoint.with_name(f"{self.checkpoint.stem}.adapt{self.checkpoint.suffix}")
-        self.adapt = adapt
-        self.k, self.timeout = k, timeout
+        self.k, self.timeout, self.adapt = k, timeout, adapt
+        self.workers, self.protocol_id = workers, protocol_id
         self.doc_text: dict[str, str] = {}
+        self.query_reports: dict[str, dict] = {}
 
     def index(self, corpus, **kw):
-        # the parent clears task_corpus at the end of search(), so keep a copy
-        self.doc_text = dict(zip(corpus["id"], corpus["text"]))
+        self.doc_text = dict(zip(corpus["id"], corpus["text"], strict=True))
+        if len(self.doc_text) != len(corpus["id"]):
+            raise ValueError("Duplicate corpus document ID")
         return super().index(corpus, **kw)
 
-    def search(self, queries, **kw):
-        if self.adapt:
-            return self._search_adaptive(queries, **kw)
-        results = super().search(queries, **kw)
-        qtext = dict(zip(queries["id"], queries["text"]))
-
-        done: dict[str, list[str]] = {}
-        if self.checkpoint.exists():
-            with self.checkpoint.open(encoding="utf-8", errors="replace") as saved:
-                for line in saved:
-                    try:
-                        rec = json.loads(line)
-                    except ValueError:
-                        continue
-                    if not isinstance(rec, dict):
-                        continue
-                    key, ids = rec.get("verification_key"), rec.get("passer_ids")
-                    if isinstance(key, str) and isinstance(ids, list) and all(isinstance(d, str) for d in ids):
-                        done[key] = ids
-
-        workers = os.cpu_count() or 2
-        verifier = Path(execute.__file__)
-        settings = (
-            hashlib.sha256(verifier.read_bytes()).hexdigest(),
-            hashlib.sha256(verifier.with_name("_windows_job.py").read_bytes()).hexdigest() if os.name == "nt" else None,
-            self.timeout, workers, sys.executable, sys.version, sys.platform,
-            locale.getpreferredencoding(False),
-            [os.environ.get(name) for name in ("PYTHONIOENCODING", "PYTHONUTF8", "PYTHONHASHSEED")],
-        )
-        total = len(results)
-        appended = False
-        with self.checkpoint.open("a", encoding="utf-8") as out:
-            for n, (qid, hits) in enumerate(results.items(), 1):
-                ex = parse_example(qtext[qid])
-                if ex is None or not hits:
-                    continue
-                padding = allows_trailing_padding(qtext[qid])
-                cand = [d for d, _ in sorted(hits.items(), key=lambda x: -x[1])[: self.k]]
-                codes = [self.doc_text[d] for d in cand]
-                payload = json.dumps((qid, ex, padding, settings, list(zip(cand, codes))))
-                key = hashlib.sha256(payload.encode("ascii")).hexdigest()
-                if key not in done or not set(done[key]).issubset(cand):
-                    outcomes = verify(codes, ex, self.timeout, workers=workers,
-                                      allow_trailing_padding=padding, detailed=True)
-                    passed_ids = [d for d, outcome in zip(cand, outcomes, strict=True)
-                                  if outcome is VerificationOutcome.PASS]
-                    if VerificationOutcome.INFRASTRUCTURE_ERROR not in outcomes:
-                        done[key] = passed_ids
-                        if not appended:
-                            # Delimit a previous interrupted write before appending usable records.
-                            out.write("\n")
-                            appended = True
-                        out.write(json.dumps({"qid": qid, "passer_ids": passed_ids,
-                                              "allow_trailing_padding": padding,
-                                              "verification_key": key}) + "\n")
-                        out.flush()
-                else:
-                    passed_ids = done[key]
-                if n % 100 == 0:
-                    print(f"  stage 2: {n}/{total}")
-                _boost(hits, set(passed_ids))
-        return results
-
-    def _search_adaptive(self, queries, *, top_k, **kw):
+    def search(self, queries, *, top_k: int | None = None, **kw):
         qtext = dict(zip(queries["id"], queries["text"], strict=True))
-        if top_k <= 0 or not self.doc_text:
+        if len(qtext) != len(queries["id"]):
+            raise ValueError("Duplicate query ID")
+        self.query_reports = {}
+        if top_k == 0 or not self.doc_text:
+            self.query_reports = {qid: verification_report("skipped", "empty_pool") for qid in qtext}
             return {qid: {} for qid in qtext}
-        # MTEB may discard exact ties at a truncated search boundary.
+        if top_k is not None and top_k < 0:
+            raise ValueError("top_k must be nonnegative")
+        # Request every similarity before resolving ties at the verification cutoff.
         hits_by_query = super().search(queries, top_k=len(self.doc_text), **kw)
-        workers = os.cpu_count() or 2
-        verifier = Path(execute.__file__)
-        settings = (
-            hashlib.sha256(verifier.read_bytes()).hexdigest(),
-            hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
-            hashlib.sha256(verifier.with_name("_windows_job.py").read_bytes()).hexdigest() if os.name == "nt" else None,
-            self.timeout, workers, sys.executable, sys.version, sys.platform,
-            locale.getpreferredencoding(False),
-            sys.flags.utf8_mode, sorted(os.environ.items()),
-        )
-        done = {}
-        if self.checkpoint.exists():
-            with self.checkpoint.open(encoding="utf-8", errors="replace") as saved:
-                for line in saved:
-                    try:
-                        rec = json.loads(line)
-                    except ValueError:
-                        continue
-                    if isinstance(rec, dict) and rec.get("policy") == "adapt-v1" and isinstance(rec.get("key"), str):
-                        done[rec["key"]] = rec
-
+        session = VerificationSession(self.checkpoint, self.doc_text, k=self.k, adapt=self.adapt,
+                                      workers=self.workers, timeout=self.timeout, protocol_id=self.protocol_id)
         results = {}
-        for qid, hits in hits_by_query.items():
-            ordered = sorted(hits, key=lambda did: (-hits[did], did))
-            ex = parse_example(qtext[qid])
-            if ex is None or not ordered:
-                results[qid] = _rank_scores(ordered[:top_k])
-                continue
-            padding = allows_trailing_padding(qtext[qid])
-            candidates = ordered[:ADAPT_LIMIT]
-            prefix = candidates[:DEFAULT_K]
-            payload = ("adapt-v1", qid, ex, padding, settings, [(did, self.doc_text[did]) for did in candidates])
-            key = hashlib.sha256(json.dumps(payload).encode("ascii")).hexdigest()
-            record = done.get(key, {})
-            attempted, passers = record.get("attempted_ids"), record.get("passer_ids")
-            if not _valid_adapt_record(attempted, passers, prefix, candidates):
-                attempted = prefix
-                suffix = candidates[len(prefix):]
-                try:
-                    outcomes = verify([self.doc_text[did] for did in prefix], ex, self.timeout, workers=workers,
-                                      allow_trailing_padding=padding, detailed=True)
-                    if VerificationOutcome.PASS not in outcomes and suffix:
-                        extra = verify([self.doc_text[did] for did in suffix], ex, self.timeout, workers=workers,
-                                       allow_trailing_padding=padding, detailed=True)
-                        outcomes = outcomes + extra
-                        attempted = candidates
-                except execute.VerificationInfrastructureError as exc:
-                    raise execute.VerificationInfrastructureError(f"ADAPT verification failed for query {qid}") from exc
-                passers = [did for did, outcome in zip(attempted, outcomes, strict=True)
-                           if outcome is VerificationOutcome.PASS]
-                if VerificationOutcome.INFRASTRUCTURE_ERROR not in outcomes:
-                    record = {"policy": "adapt-v1", "key": key, "attempted_ids": attempted, "passer_ids": passers}
-                    with self.checkpoint.open("a", encoding="utf-8") as out:
-                        out.write("\n" + json.dumps(record) + "\n")
-                    done[key] = record
-            passing = set(passers)
-            ranked = passers + [did for did in ordered if did not in passing]
-            results[qid] = _rank_scores(ranked[:top_k])
+        for qid, text in qtext.items():
+            try:
+                ranked, audit = session.rerank(qid, text, hits_by_query[qid])
+            except FatalVerificationError as exc:
+                self.query_reports[qid] = exc.audit
+                raise
+            self.query_reports[qid] = audit
+            # MTEB breaks numeric ties independently. Unique scores preserve the decided order.
+            results[qid] = {did: float(-rank) for rank, did in enumerate(ranked[:top_k])}
+        if any(row["status"] == "incomplete" for row in self.query_reports.values()):
+            raise IncompleteEvaluationError("Incomplete candidate verification; aggregate evaluation withheld")
         return results
-
-
-def _rank_scores(ordered):
-    # MTEB breaks numeric ties by descending ID. Encode the order decided above.
-    return {did: float(-position) for position, did in enumerate(ordered)}
-
-
-def _valid_adapt_record(attempted, passers, prefix, candidates):
-    if attempted not in (prefix, candidates) or not isinstance(passers, list):
-        return False
-    if not all(isinstance(did, str) for did in passers):
-        return False
-    passing = set(passers)
-    if passers != [did for did in attempted if did in passing]:
-        return False
-    if prefix == candidates:
-        return True
-    if attempted == prefix:
-        return bool(passers)
-    return passing.isdisjoint(prefix)

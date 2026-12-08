@@ -117,3 +117,26 @@ class TrailingPaddingTests(unittest.TestCase):
         self.assertEqual(history.verify([0], example), {0: False})
         self.assertEqual(history.verify([0], example, allow_trailing_padding=True), {0: True})
         self.assertEqual(history.verify([0], example), {0: False})
+
+
+class OutputContractTests(unittest.TestCase):
+    def test_parser_strips_exterior_whitespace_and_uses_first_pair(self):
+        example = "-----Examples-----\nInput\n\n  x y  \n\nOutput\n\n  A  \n B  \n\nInput\nsecond\nOutput\nlast"
+        self.assertEqual(parse_example(example), ("x y", "A  \n B"))
+        for invalid in (
+            "-----Example-----\nInput\n\nOutput\n1",
+            "-----Example-----\nInput\nx\nOutput\n\n",
+            "-----Example-----\nInput:\nx\nOutput:\n1",
+        ):
+            self.assertIsNone(parse_example(invalid))
+
+    def test_capture_normalizes_newlines_and_only_exterior_whitespace(self):
+        snippet = "import sys\nsys.stdout.buffer.write(b'  \\r\\n  A  \\r\\n B\\r\\n\\r\\n ')"
+        self.assertEqual(verify([snippet], ("x", "A  \n B"), workers=1), [True])
+        self.assertEqual(verify([snippet], ("x", "A\n B"), workers=1), [False])
+
+    def test_invalid_capture_encoding_is_infrastructure_failure(self):
+        error = UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid")
+        with patch("src.execute._run_candidate", side_effect=error):
+            self.assertEqual(verify(["print('ok')"], ("x", "ok"), workers=1, detailed=True),
+                             [VerificationOutcome.INFRASTRUCTURE_ERROR])

@@ -14,7 +14,7 @@ from datasets import Dataset
 
 from src import execute
 from src.execute import VerificationOutcome
-from src.mteb_wrappers import LiveExecReranker, SearchEncoderWrapper
+from src.mteb_wrappers import IncompleteEvaluationError, LiveExecReranker, SearchEncoderWrapper
 
 
 EXAMPLE = "-----Example-----\nInput\nx\nOutput\n1"
@@ -132,49 +132,60 @@ class AdaptiveRerankerTests(unittest.TestCase):
         self.live.search({"id": ["another-query"], "text": [EXAMPLE]}, top_k=2)
         self.assertEqual(self.verify.call_count, 2)
 
-    def test_recoverable_failure_extends_and_promotes_only_passes_without_checkpoint(self):
-        err = VerificationOutcome.INFRASTRUCTURE_ERROR
-        self.verify.side_effect = [[err] + [FAIL] * 49, [FAIL, PASS] + [FAIL] * 148] * 2
-        for _ in range(2):
-            result = self.live.search(self.query, top_k=3)["q"]
-            self.assertEqual(list(result), ["d051", "d000", "d001"])
-            self.assertFalse(self.live.checkpoint.exists())
-        self.assertEqual(self.verify.call_count, 4)
-
-    def test_fixed_depth_uses_passes_but_retries_incomplete_batch(self):
-        default = LiveExecReranker(self.encoder, self.checkpoint)
-        default.doc_text = self.docs
+    def test_recoverable_failure_does_not_extend_or_report_aggregate(self):
         err = VerificationOutcome.INFRASTRUCTURE_ERROR
         self.verify.return_value = [err, PASS] + [FAIL] * 48
         for _ in range(2):
-            result = default.search(self.query, top_k=50)["q"]
-            self.assertGreater(result["d001"], result["d000"])
-            self.assertEqual(self.checkpoint.read_text(), "")
+            with self.assertRaises(IncompleteEvaluationError):
+                self.live.search(self.query, top_k=3)
+            self.assertFalse(self.live.checkpoint.exists())
+            self.assertEqual(self.live.query_reports["q"]["status"], "incomplete")
+            self.assertEqual(self.live.query_reports["q"]["counts"]["PASS"], 1)
         self.assertEqual(self.verify.call_count, 2)
+
+    def test_fixed_depth_retries_timeouts_without_reusing_prior_passes(self):
+        live = LiveExecReranker(self.encoder, self.checkpoint)
+        live.doc_text = self.docs
+        self.verify.return_value = [VerificationOutcome.TIMEOUT, PASS] + [FAIL] * 48
+        for _ in range(2):
+            result = live.search(self.query, top_k=50)["q"]
+            self.assertEqual(next(iter(result)), "d001")
+            self.assertEqual(live.query_reports["q"]["counts"]["TIMEOUT"], 1)
+            self.assertEqual(live.query_reports["q"]["reused"], 0)
+            self.assertFalse(live.checkpoint.exists())
+        self.assertEqual(self.verify.call_count, 2)
+
+    def test_fixed_k200_collects_all_tied_candidates_in_id_order(self):
+        live = LiveExecReranker(self.encoder, self.checkpoint, k=200)
+        live.doc_text = self.docs
+        self.hits = {did: .4 for did in reversed(self.docs)}
+        self.verify.return_value = [FAIL] * 199 + [PASS]
+        self.assertEqual(list(live.search(self.query, top_k=2)["q"]), ["d199", "d000"])
+        self.assertEqual(self.verify.call_args.args[0], list(self.docs.values())[:200])
 
 
 class AdaptiveIntegrationTests(unittest.TestCase):
     def test_cli_routes_only_explicit_live_opt_in(self):
         import evaluate
-        import mteb
 
-        encoder = SimpleNamespace(device="cpu", cache={}, batch_size=2)
-        for flags in (["--mode", "baseline", "--adapt"], ["--mode", "full", "--adapt", "--k", "100"]):
+        image = "sha256:" + "a" * 64
+        for flags in (["--mode", "inspect", "--policy", "adapt"], ["--mode", "training", "--policy", "adapt"]):
             with (self.subTest(flags=flags), patch.object(sys, "argv", ["evaluate.py", *flags]),
-                  patch.object(evaluate, "evaluation_encoder") as load, redirect_stderr(StringIO()),
+                  patch.object(evaluate, "load_training") as load, redirect_stderr(StringIO()),
                   self.assertRaises(SystemExit) as caught):
                 evaluate.main()
             self.assertEqual(caught.exception.code, 2)
             load.assert_not_called()
-        with (patch.object(sys, "argv", ["evaluate.py", "--mode", "full", "--adapt"]),
+        flags = ["--mode", "training", "--policy", "adapt", "--worker-image", image]
+        with (patch.object(sys, "argv", ["evaluate.py", *flags]),
               patch.object(evaluate, "report_path") as output,
-              patch.object(evaluate, "evaluation_encoder", return_value=encoder),
-              patch("src.mteb_wrappers.E5Encoder"), patch("src.mteb_wrappers.LiveExecReranker") as live,
-              patch.object(mteb, "get_task"), patch.object(mteb, "evaluate", side_effect=RuntimeError("intercept")),
-              redirect_stdout(StringIO()), self.assertRaisesRegex(RuntimeError, "intercept")):
+              patch.object(evaluate, "write_report"),
+              patch.object(evaluate, "load_training"),
+              patch.object(evaluate, "live_report", return_value={"status": "complete"}) as live,
+              redirect_stdout(StringIO())):
             evaluate.main()
-        self.assertTrue(live.call_args.kwargs["adapt"])
-        self.assertEqual(output.call_args.args[2], "appsretrieval_full_adapt.json")
+        self.assertEqual(live.call_args.args[2], "adapt")
+        self.assertEqual(output.call_args.args[2], "appsretrieval_training_adapt.json")
 
     def test_real_index_promotes_below_output_cutoff(self):
         ids = [f"d{i:03}" for i in range(55)]

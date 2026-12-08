@@ -2,23 +2,22 @@
 
   python demo.py        then open http://127.0.0.1:7860
 
-If a version history exists (python versions.py build), the page can search
-one version or all of them at once.
+A locally generated training version store can supply version scopes.
 """
 from __future__ import annotations
 
 import html
-import json
 import os
 import random
 import time
 
 import numpy as np
 
-from src.config import DEFAULT_K, VERSIONS_DIR
-from src.data import load_apps
+from src.config import DEFAULT_K, TRAINING_VERSIONS_DIR
+from src.data import load_corpus, validate_training_version_store
 from src.encoder import E5
-from src.evolution import History, rank_verified
+from src.evolution import History
+from src.ranking import passers_first, similarity_order
 from src.execute import VerificationOutcome, allows_trailing_padding, parse_example, verify
 from src.versions import VersionStore
 from pygments import highlight
@@ -40,13 +39,16 @@ CODE_LINES = 40    # lines of code shown per result
 ALL = "All versions"
 
 print("loading dataset and model...")
-APPS = load_apps()
 E = E5()
-QID_BY_TEXT = {t.strip(): q for q, t in zip(APPS.query_ids, APPS.query_texts)}
+DEMO_EXAMPLES = (
+    "Read one integer and print its double.\n\n-----Example-----\nInput\n7\nOutput\n14",
+    "Read two integers and print the larger value.\n\n-----Example-----\nInput\n3 9\nOutput\n9",
+)
 
 # The searchable pool: every version's entries, or just the original corpus.
-STORE = VersionStore(VERSIONS_DIR)
+STORE = VersionStore(TRAINING_VERSIONS_DIR)
 if STORE.exists():
+    validate_training_version_store(TRAINING_VERSIONS_DIR)
     HIST = History(STORE, E)
     POOL_IDS = [e.doc_id for e in HIST.entries]
     POOL_TEXT = [e.text for e in HIST.entries]
@@ -54,14 +56,16 @@ if STORE.exists():
     POOL_EMB = HIST.emb
     SCOPES = {v: HIST.rows[v] for v in reversed(HIST.names)}
     SCOPES[ALL] = np.arange(len(POOL_IDS))
-    BUGS = json.loads((VERSIONS_DIR / "bugs.json").read_text())
+    TIE_KEYS = HIST.tie_keys
     print(f"versions: {', '.join(HIST.names)}, {len(POOL_IDS)} distinct entries, "
           f"{HIST.encoded} encoded now, {HIST.build_seconds:.0f}s")
 else:
-    HIST, BUGS = None, None
-    POOL_IDS, POOL_TEXT = APPS.doc_ids, APPS.doc_texts
+    HIST = None
+    corpus = load_corpus()
+    POOL_IDS, POOL_TEXT = corpus.doc_ids, corpus.doc_texts
+    TIE_KEYS = dict(enumerate(POOL_IDS))
     POOL_VERS = [["original"]] * len(POOL_IDS)
-    POOL_EMB, n_new = E.encode_docs(APPS.doc_texts)
+    POOL_EMB, n_new = E.encode_docs(corpus.retrieval_texts)
     SCOPES = {"Original": np.arange(len(POOL_IDS))}
     if n_new:
         E.save()
@@ -78,11 +82,7 @@ VERDICT_TEXT = {
 }
 
 
-def _is_buggy(i: int) -> bool:
-    return bool(BUGS) and BUGS[POOL_VERS[i][0]].get(POOL_IDS[i], False)
-
-
-def _card(rank, i, score, verdict, was, gold_id) -> str:
+def _card(rank, i, score, verdict, was) -> str:
     lines = POOL_TEXT[i].splitlines()
     code = "\n".join(lines[:CODE_LINES])
     if len(lines) > CODE_LINES:
@@ -90,10 +90,6 @@ def _card(rank, i, score, verdict, was, gold_id) -> str:
     tags = []
     if was and was != rank:
         tags.append(f'<span class="moved">was {was}</span>')
-    if POOL_IDS[i] == gold_id:
-        tags.append('<span class="gold">Known answer</span>')
-    if _is_buggy(i):
-        tags.append('<span class="bug">Injected bug</span>')
     vers = ", ".join(POOL_VERS[i]) if HIST else ""
     where = f"{html.escape(POOL_IDS[i])}" + (f" in {vers}" if vers else "")
     return (
@@ -108,7 +104,7 @@ def _card(rank, i, score, verdict, was, gold_id) -> str:
 def search(query: str, scope: str, k: int, do_verify: bool):
     query = (query or "").strip()
     if not query:
-        return "Paste a problem statement, or load one from the test set.", ""
+        return "Paste a problem statement, or load a demo example.", ""
     k = int(k)
     rows = SCOPES[scope]
 
@@ -118,8 +114,8 @@ def search(query: str, scope: str, k: int, do_verify: bool):
 
     t = time.perf_counter()
     sims = POOL_EMB[rows] @ q_emb[0]
-    order = [int(rows[j]) for j in np.argsort(-sims)]
     score = {int(rows[j]): float(sims[j]) for j in range(len(rows))}
+    order = similarity_order(score, tie_keys=TIE_KEYS)
     t_search = time.perf_counter() - t
 
     cand = order[:k]
@@ -149,20 +145,9 @@ def search(query: str, scope: str, k: int, do_verify: bool):
                     for i, ok in passed.items()}
         if failed_capture:
             note = f"Execution could not verify {len(failed_capture)} candidate(s). These results were not cached."
-        ranked = rank_verified(cand, score, passed)
+        ranked = passers_first(cand, {i for i in passed if passed[i]})
     else:
         ranked = cand
-
-    gold_id, gold_line = None, ""
-    qid = QID_BY_TEXT.get(query)
-    if qid and qid in APPS.gold:
-        gold_id = APPS.gold[qid]
-        fam_before = [r for r, i in enumerate(order, 1) if POOL_IDS[i] == gold_id]
-        fam_after = [r for r, i in enumerate(ranked, 1) if POOL_IDS[i] == gold_id]
-        if fam_before:
-            after = fam_after[0] if fam_after else fam_before[0]
-            gold_line = (f"| Known answer | rank {fam_before[0]} by similarity, "
-                         f"rank {after} after running |\n")
 
     n_pass = sum(v == "passed" for v in verdicts.values())
     stats = (
@@ -172,26 +157,24 @@ def search(query: str, scope: str, k: int, do_verify: bool):
         + (f"| Run top {k} on the example | {t_verify:.2f} s, {n_pass} produced the expected output"
            + (f", {reused} reused from earlier runs" if reused else "") + " |\n"
            if example else "")
-        + gold_line
     )
     if note:
         stats += f"\n{note}"
 
     cards = "".join(
-        _card(r, i, score[i], verdicts.get(i, "skipped"), before.get(i), gold_id)
+        _card(r, i, score[i], verdicts.get(i, "skipped"), before.get(i))
         for r, i in enumerate(ranked[:SHOW], 1)
     )
     return stats, cards
 
 
 def load_example(idx):
-    i = int(idx or 0) % len(APPS.query_texts)
-    return APPS.query_texts[i]
+    return DEMO_EXAMPLES[int(idx or 0) % len(DEMO_EXAMPLES)]
 
 
 def random_example():
-    i = random.randrange(len(APPS.query_texts))
-    return i, APPS.query_texts[i]
+    i = random.randrange(len(DEMO_EXAMPLES))
+    return i, DEMO_EXAMPLES[i]
 
 
 CSS = """
@@ -206,8 +189,6 @@ CSS = """
 .hit.passed .verdict { color: #2DD4BF; font-weight: 700; }
 .hit.failed .verdict, .hit.skipped .verdict { color: #9CA3AF; }
 .hit .moved { color: #9CA3AF; }
-.hit .gold { background: #78350F; color: #FEF3C7; padding: 0 0.45rem; border-radius: 3px; }
-.hit .bug { background: #7F1D1D; color: #FEE2E2; padding: 0 0.45rem; border-radius: 3px; }
 .hit .meta { color: #6B7280; margin-left: auto; }
 .hit pre { background: #0D1117; color: #E6EDF3; line-height: 1.5; font-size: 0.84rem;
            padding: 0.75rem 0.9rem; border-radius: 4px; max-height: 22rem;
@@ -243,14 +224,14 @@ def build_ui():
                 query = gr.Textbox(label="Problem statement", lines=16,
                                    placeholder="Paste a problem, including its example input and output")
                 with gr.Row():
-                    idx = gr.Number(label="Test set problem", value=0, precision=0, minimum=0,
-                                    maximum=len(APPS.query_texts) - 1)
+                    idx = gr.Number(label="Demo example", value=0, precision=0, minimum=0,
+                                    maximum=len(DEMO_EXAMPLES) - 1)
                     load_btn = gr.Button("Load problem")
                     rand_btn = gr.Button("Load a random problem")
                 scope = gr.Radio(scopes, value=default_scope, label="Search in",
                                  visible=bool(HIST))
                 k = gr.Slider(10, 100, value=DEFAULT_K, step=10, label="Candidates to run")
-                do_verify = gr.Checkbox(value=True, label="Run candidates on the example")
+                do_verify = gr.Checkbox(value=False, label="Run candidates on the example")
                 run_btn = gr.Button("Find solutions", variant="primary")
                 stats = gr.Markdown()
             with gr.Column(scale=7):

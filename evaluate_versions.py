@@ -1,140 +1,118 @@
-"""Measure retrieval within individual versions and across their combined corpus.
-
-  python evaluate_versions.py            write artifacts/evaluation_runs/versions_report.json
-  python evaluate_versions.py --n 100    use fewer queries for cross-version search
-
-Uses the version store in artifacts/versions/.
-"""
+"""Evaluate version-scoped and cross-version retrieval with training judgments."""
 from __future__ import annotations
 
 import argparse
 import json
 from pathlib import Path
-import time
 
-import numpy as np
-
-from src.config import DEFAULT_K, VERSIONS_DIR
-from src.data import load_apps
-from src.evaluation_output import evaluation_encoder, report_path, write_report
-from src.evolution import History, rank_newest, rank_similarity, rank_verified
-from src.execute import allows_trailing_padding, parse_example, verify
+from evaluate import file_digest, identity_digest, protocol
+from src.config import ADAPT_LIMIT, DEFAULT_K, TRAINING_VERSIONS_DIR
+from src.data import load_training, validate_training_version_store
+from src.evaluation_output import evaluation_encoder, evaluation_workspace, report_path, write_report
+from src.evaluation_runner import OfflineVerifier
+from src.evolution import History, rank_newest
+from src.mteb_wrappers import VerificationSession, FatalVerificationError, verification_report
+from src.ranking import mean_metrics, retrieval_metrics
 from src.versions import VersionStore
 
 
-def ndcg10(ranked: list[int], relevant: set[int]) -> float:
-    if not relevant:
-        return 0.0
-    dcg = sum(1 / np.log2(r + 2) for r, i in enumerate(ranked[:10]) if i in relevant)
-    idcg = sum(1 / np.log2(r + 2) for r in range(min(len(relevant), 10)))
-    return dcg / idcg
+def evaluate(store: VersionStore, apps, bugs, limit: int | None, k: int, runner=None) -> dict:
+    policy = "similarity" if runner is None else "k200" if k == ADAPT_LIMIT else "k50"
+    manifest = protocol(apps, "train", policy, 12, runner.image if runner else None)
+    manifest["versions_sha256"] = identity_digest([(name, store.manifest(name)) for name in store.names()])
+    manifest["version_objects_sha256"] = file_digest(store.objects_path)
+    manifest["version_eligibility_sha256"] = identity_digest(bugs)
+    manifest["cross_version_query_limit"] = limit
+    manifest["version_sources"] = {name: file_digest(Path(__file__).resolve().parent / name)
+                                   for name in ("evaluate_versions.py", "src/evolution.py", "src/versions.py")}
+    run_id = identity_digest(manifest)
+    encoder = evaluation_encoder(run_id)
+    history = History(store, encoder)
+    vectors, _ = encoder.encode_queries(apps.query_texts)
+    encoder.save()
+    report = {"kind": "training_version_evaluation", "protocol_id": run_id,
+              "protocol": manifest, "scope": {}, "cross_version": {}, "status": "complete"}
+    for name in history.names:
+        report["scope"][name] = {}
+        for qid, vector in zip(apps.query_ids, vectors, strict=True):
+            ranked, _ = history.search(vector, name, 200)
+            report["scope"][name][qid] = retrieval_metrics(ranked, history.judgments(apps.qrels[qid], name))
+    # A source body shared by two versions has a single judgment.
+    excluded = {i for i, entry in enumerate(history.entries)
+                if any(bugs[name].get(entry.doc_id, False) for name in entry.versions)}
+    keys = {i: json.dumps(key, ensure_ascii=False, separators=(",", ":"))
+            for i, key in history.tie_keys.items()}
+    reverse = {key: i for i, key in keys.items()}
+    tie_keys = {keys[i]: key for i, key in history.tie_keys.items()}
+    session = None
+    if runner is not None:
+        checkpoint = evaluation_workspace(run_id) / "candidate_verdicts.jsonl"
+        if checkpoint.is_symlink():
+            raise ValueError("A verification checkpoint cannot be a symlink")
+        docs = {keys[i]: entry.text for i, entry in enumerate(history.entries)}
+        session = VerificationSession(checkpoint, docs, protocol_id=run_id, k=k, workers=12,
+                                      verifier=runner)
+    selected = slice(limit)
+    stopped = False
+    for qid, statement, vector in zip(apps.query_ids[selected], apps.query_texts[selected],
+                                       vectors[selected], strict=True):
+        ordered, scores = history.search(vector, None, len(history.entries))
+        judgments = history.judgments(apps.qrels[qid], excluded=excluded)
+        newest = rank_newest(ordered[:k], scores, history)
+        row = {"similarity": retrieval_metrics(ordered[:k], judgments, (10,)),
+               "newest": retrieval_metrics(newest, judgments, (10,))}
+        if stopped:
+            row["verification"] = verification_report("skipped", "run_stopped")
+        elif session is not None:
+            try:
+                ranked, audit = session.rerank(qid, statement, {keys[i]: scores[i] for i in ordered},
+                                               tie_keys=tie_keys)
+            except FatalVerificationError as exc:
+                row["verification"] = exc.audit
+                report["status"], stopped = "fatal", True
+            else:
+                row["verification"] = audit
+                row["verified"] = retrieval_metrics([reverse[key] for key in ranked[:k]], judgments, (10,))
+                if audit["status"] == "incomplete":
+                    report["status"] = "incomplete"
+        else:
+            row["verification"] = verification_report("skipped", "similarity_only")
+        report["cross_version"][qid] = row
+    cross = list(report["cross_version"].values())
+    report["denominators"] = {"scope": len(apps.query_ids), "cross_version": len(cross)}
+    report["scope_metrics"] = {name: mean_metrics(list(rows.values())) for name, rows in report["scope"].items()}
+    report["cross_version_metrics"] = {
+        arm: mean_metrics([row[arm] for row in cross]) for arm in ("similarity", "newest")
+    }
+    if runner is not None:
+        successful = report["status"] == "complete"
+        report["cross_version_metrics"]["verified"] = (
+            mean_metrics([row["verified"] for row in cross]) if successful else None
+        )
+    return report
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--n", type=int, default=200)
-    ap.add_argument("--k", type=int, default=DEFAULT_K)
-    ap.add_argument("--output", type=Path, help="Path to a new JSON report")
-    args = ap.parse_args()
-    output = report_path(ap, args.output, "versions_report.json")
-
-    store = VersionStore(VERSIONS_DIR)
-    if not store.exists():
-        raise SystemExit("No versions yet. Run: python versions.py build")
-    bugs = json.loads((VERSIONS_DIR / "bugs.json").read_text())
-    tracked = json.loads((VERSIONS_DIR / "tracked.json").read_text())
-
-    apps = load_apps()
-    e5 = evaluation_encoder()
-    hist = History(store, e5)
-    print(f"{len(hist.entries)} entries across {len(hist.names)} versions, "
-          f"{hist.encoded} newly encoded, {hist.build_seconds:.1f}s")
-
-    q_text = dict(zip(apps.query_ids, apps.query_texts))
-    q_emb, _ = e5.encode_queries(apps.query_texts)
-    e5.save()
-    q_vec = dict(zip(apps.query_ids, q_emb))
-
-    def buggy(i: int) -> bool:
-        e = hist.entries[i]
-        return bugs[e.versions[0]][e.doc_id]
-
-    report: dict = {"entries": len(hist.entries), "p1": {}, "bonus": {}}
-
-    print("\nRetrieval within each version (similarity only, all test queries)")
-    for name in hist.names:
-        rows = hist.rows[name]
-        pos = {hist.entries[i].doc_id: j for j, i in enumerate(rows)}
-        sub = hist.emb[rows]
-        t0 = time.perf_counter()
-        scores = []
-        for q in apps.query_ids:
-            sims = sub @ q_vec[q]
-            g = pos[apps.gold[q]]
-            rank = int((sims > sims[g]).sum()) + 1
-            scores.append(1 / np.log2(rank + 1) if rank <= 10 else 0.0)
-        val = float(np.mean(scores) * 100)
-        report["p1"][name] = {"ndcg_at_10": round(val, 2),
-                              "search_seconds": round(time.perf_counter() - t0, 2)}
-        print(f"   {name}: NDCG@10 {val:.2f}")
-
-    print("\nRetrieval across all versions")
-    usable = []
-    for q in tracked:
-        ex = parse_example(q_text[q])
-        if not ex:
-            continue
-        # keep problems whose original answer passes its own example,
-        # otherwise working and buggy versions cannot be told apart by anyone
-        padding = allows_trailing_padding(q_text[q])
-        if verify([store.text(store.manifest("v1")[apps.gold[q]])], ex, allow_trailing_padding=padding)[0]:
-            usable.append((q, ex, padding))
-        if len(usable) >= args.n:
-            break
-    print(f"   {len(usable)} problems with a usable example")
-
-    methods = {"similarity": [], "similarity + newest": [], "similarity + execution": []}
-    ndcg = {m: [] for m in methods}
-    detected, total_bug = 0, 0
-    t0 = time.perf_counter()
-    for n, (q, ex, padding) in enumerate(usable, 1):
-        cands, scores = hist.search(q_vec[q], None, args.k)
-        passed = hist.verify(cands, ex, allow_trailing_padding=padding)
-        fam = {i for i in cands if hist.entries[i].doc_id == apps.gold[q]}
-        good = {i for i in fam if not buggy(i)}
-        for i in fam - good:
-            total_bug += 1
-            detected += not passed[i]
-        rankings = {
-            "similarity": rank_similarity(cands, scores),
-            "similarity + newest": rank_newest(cands, scores, hist),
-            "similarity + execution": rank_verified(cands, scores, passed),
-        }
-        for m, ranked in rankings.items():
-            ndcg[m].append(ndcg10(ranked, good))
-            first = next((i for i in ranked if i in fam), None)
-            if first is not None and fam - good:
-                methods[m].append(first in good)
-        if n % 25 == 0:
-            print(f"   {n}/{len(usable)}")
-
-    print(f"\n   {'method':<26}{'working version first':>24}{'NDCG@10':>10}")
-    for m in methods:
-        acc = float(np.mean(methods[m]) * 100) if methods[m] else 0.0
-        nd = float(np.mean(ndcg[m]) * 100) if ndcg[m] else 0.0
-        report["bonus"][m] = {"working_version_first_pct": round(acc, 1),
-                              "ndcg_at_10": round(nd, 2)}
-        print(f"   {m:<26}{acc:>23.1f}%{nd:>10.2f}")
-    contested = len(methods["similarity"])
-    report["bonus"]["problems"] = len(usable)
-    report["bonus"]["contested_problems"] = contested
-    report["bonus"]["buggy_versions_caught_by_example"] = f"{detected}/{total_bug}"
-    report["bonus"]["seconds"] = round(time.perf_counter() - t0, 1)
-    print(f"\n   contested problems (a buggy version was in the top {args.k}): {contested}")
-    print(f"   buggy versions that failed the example: {detected}/{total_bug}")
-
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--n", type=int, help="Limit cross-version evaluation to the first N training queries")
+    parser.add_argument("--k", type=int, choices=(DEFAULT_K, ADAPT_LIMIT), default=DEFAULT_K)
+    parser.add_argument("--worker-image", help="Enable verification with this local offline Linux image ID")
+    parser.add_argument("--output", type=Path)
+    args = parser.parse_args()
+    if args.n is not None and args.n <= 0:
+        parser.error("--n must be positive")
+    output = report_path(parser, args.output, "training_versions_report.json")
+    root = TRAINING_VERSIONS_DIR
+    try:
+        validate_training_version_store(root)
+        runner = OfflineVerifier(args.worker_image) if args.worker_image else None
+    except ValueError as exc:
+        parser.error(str(exc))
+    bugs = json.loads((root / "bugs.json").read_text(encoding="utf-8"))
+    report = evaluate(VersionStore(root), load_training(training_corpus_only=True), bugs, args.n, args.k, runner)
     write_report(output, report)
-    print(f"\nwrote {output}")
+    if report["status"] != "complete":
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

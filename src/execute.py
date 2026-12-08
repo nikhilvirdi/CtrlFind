@@ -26,7 +26,7 @@ from .config import EXEC_TIMEOUT
 if os.name == "nt":
     from . import _windows_job
 
-# Same pattern used for the reported evaluation run. Takes the first example.
+# Recognize the first supported dashed example with bare Input and Output labels.
 EXAMPLE_RE = re.compile(
     r"-----Examples?-----\s*Input\s*\n(.*?)\n\s*Output\s*\n(.*?)(?:\n\s*Input\s*\n|\n-----|\Z)",
     re.S,
@@ -50,7 +50,7 @@ _INTEGER_ROW = re.compile(r"[ \t]*(?:[+-]?[0-9]+(?:[ \t]+[+-]?[0-9]+)*[ \t]*)?")
 
 
 def parse_example(query: str) -> tuple[str, str] | None:
-    """Return (stdin, expected_stdout) from the query, or None."""
+    """Extract the first pair, strip its exterior whitespace, and reject empty fields."""
     m = EXAMPLE_RE.search(query)
     if not m:
         return None
@@ -193,26 +193,37 @@ def verify(
     strict: bool = False,
     detailed: bool = False,
 ) -> list[bool] | list[VerificationOutcome]:
-    """Run each candidate. Detailed outcomes let cache writers exclude incomplete work.
-
-    Worker count defaults to the core count. More threads than cores starves
-    the interpreters and turns healthy runs into timeouts.
-    """
+    """Compare successful captures against the normalized published example."""
     inp, exp = example
+    if detailed:
+        outs = capture_batch(codes, inp, timeout, workers)
+    elif strict:
+        outs = _run_batch(codes, workers, lambda code: run_snippet(code, inp + "\n", timeout, strict=True))
+    else:
+        outs = _run_batch(codes, workers, lambda code: run_snippet(code, inp + "\n", timeout))
+    outcomes = compare_outputs(outs, exp, allow_trailing_padding=allow_trailing_padding)
+    return outcomes if detailed else [outcome is VerificationOutcome.PASS for outcome in outcomes]
+
+
+def capture_batch(codes: Sequence[str], stdin: str, timeout: float, workers: int | None):
+    """Capture candidate outcomes using stdin alone. No expected output is needed."""
+    return _run_batch(codes, workers, lambda code: _capture_snippet(code, stdin + "\n", timeout))
+
+
+def _run_batch(codes, workers, run):
     workers = workers or os.cpu_count() or 2
     with ThreadPoolExecutor(max_workers=workers) as pool:
         try:
-            if detailed:
-                run = lambda code: _capture_snippet(code, inp + "\n", timeout)
-            elif strict:
-                run = lambda code: run_snippet(code, inp + "\n", timeout, strict=True)
-            else:
-                run = lambda code: run_snippet(code, inp + "\n", timeout)
-            outs = list(pool.map(run, codes))
+            return list(pool.map(run, codes))
         except BaseException:
             if os.name == "nt" or sys.platform == "linux":
                 pool.shutdown(wait=True, cancel_futures=True)
             raise
+
+
+def compare_outputs(outs: Sequence[str | VerificationOutcome | None], exp: str, *,
+                    allow_trailing_padding: bool = False) -> list[VerificationOutcome]:
+    """Compare stripped, decoded stdout. Only eligible integer rows trim line-end spaces and tabs."""
     trim = allow_trailing_padding and all(_INTEGER_ROW.fullmatch(line) for line in exp.split("\n"))
     if trim:
         exp = _trim_line_ends(exp)
@@ -224,4 +235,4 @@ def verify(
             outcomes.append(VerificationOutcome.PASS)
         else:
             outcomes.append(VerificationOutcome.FAIL)
-    return outcomes if detailed else [outcome is VerificationOutcome.PASS for outcome in outcomes]
+    return outcomes
