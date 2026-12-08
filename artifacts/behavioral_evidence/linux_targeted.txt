@@ -1,0 +1,11 @@
+test_ambiguous_or_malformed_sections_are_unavailable (__main__.EvidenceTests.test_ambiguous_or_malformed_sections_are_unavailable) ... ok
+test_candidate_cannot_read_controller_descriptor (__main__.EvidenceTests.test_candidate_cannot_read_controller_descriptor) ... ok
+test_first_pair_and_evidence_identity (__main__.EvidenceTests.test_first_pair_and_evidence_identity) ... ok
+test_follow_up_stops_on_failure_or_inconclusive (__main__.EvidenceTests.test_follow_up_stops_on_failure_or_inconclusive) ... ok
+test_fresh_subprocess_and_work_directory_per_fixture (__main__.EvidenceTests.test_fresh_subprocess_and_work_directory_per_fixture) ... ok
+test_multiple_samples_keep_pair_boundaries (__main__.EvidenceTests.test_multiple_samples_keep_pair_boundaries) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.080s
+
+OK

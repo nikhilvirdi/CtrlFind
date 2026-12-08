@@ -1,0 +1,11 @@
+test_ambiguous_or_malformed_sections_are_unavailable (test_study.EvidenceTests.test_ambiguous_or_malformed_sections_are_unavailable) ... ok
+test_candidate_cannot_read_controller_descriptor (test_study.EvidenceTests.test_candidate_cannot_read_controller_descriptor) ... skipped 'requires restricted Linux container'
+test_first_pair_and_evidence_identity (test_study.EvidenceTests.test_first_pair_and_evidence_identity) ... ok
+test_follow_up_stops_on_failure_or_inconclusive (test_study.EvidenceTests.test_follow_up_stops_on_failure_or_inconclusive) ... ok
+test_fresh_subprocess_and_work_directory_per_fixture (test_study.EvidenceTests.test_fresh_subprocess_and_work_directory_per_fixture) ... ok
+test_multiple_samples_keep_pair_boundaries (test_study.EvidenceTests.test_multiple_samples_keep_pair_boundaries) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.292s
+
+OK (skipped=1)

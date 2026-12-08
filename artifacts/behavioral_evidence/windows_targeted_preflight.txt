@@ -1,0 +1,6 @@
+Traceback (most recent call last):
+  File "C:\CtrlFind\artifacts\behavioral_evidence\test_study.py", line 6, in <module>
+    import study
+  File "C:\CtrlFind\artifacts\behavioral_evidence\study.py", line 16, in <module>
+    from src import execute
+ModuleNotFoundError: No module named 'src'
