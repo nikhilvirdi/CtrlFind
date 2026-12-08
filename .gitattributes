@@ -16,3 +16,6 @@
 /artifacts/phase_b/research_image_build_preflight.txt whitespace=cr-at-eol,-blank-at-eol
 /artifacts/behavioral_evidence/** -text whitespace=cr-at-eol
 /artifacts/behavioral_evidence/*.txt whitespace=cr-at-eol,-blank-at-eol
+/artifacts/embedding_research/** -text whitespace=cr-at-eol
+/artifacts/embedding_research/*.txt whitespace=cr-at-eol,-blank-at-eol
+/artifacts/embedding_research/results.md whitespace=cr-at-eol,-blank-at-eof

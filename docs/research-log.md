@@ -1984,3 +1984,87 @@ The complete suite exited zero on Windows and Linux. Windows ran 63 tests with t
 .venv/Scripts/python.exe -B -X utf8 -m unittest discover -s tests -v
 .venv/Scripts/python.exe -B -X utf8 artifacts/behavioral_evidence/docker_study.py regression
 ```
+
+## Alternative embedding models
+
+
+Registered IST 2026-12-08 05:53:38 +05:30 at 0016d0e before new scoring or timing. Hypotheses are that code pretraining improves problem-to-code recall and small general encoders can reduce CPU cost. One control and four alternatives use the following immutable tokenizer and weight snapshots.
+
+| Encoder | Revision | Format, pooling, total input limit |
+| --- | --- | --- |
+| intfloat/e5-base-v2 | f52bf8ec8c7124536f0efb74aca902b2995e5bcd | query: / passage: , masked mean, 512 |
+| intfloat/e5-small-v2 | ffb93f3bd4047442299a41ebb6fa998a38507c52 | same as control |
+| BAAI/bge-small-en-v1.5 | 5c38ec7c405ec4b44b94cc5a9bb96e735b38267a | query instruction "Represent this sentence for searching relevant passages: ", bare passage, CLS, 512 |
+| sentence-transformers/all-MiniLM-L6-v2 | 1110a243fdf4706b3f48f1d95db1a4f5529b4d41 | bare inputs, masked mean, 256 |
+| microsoft/unixcoder-base | 5604afdc964f6c53782a6813140ade5216b99006 | both sides CLS, encoder-only mode token, SEP, first 508 content tokens, SEP, masked mean, 512 |
+
+Use unchanged CoIR f22508f96b7a36c2415181ed8bb76f76e04ae2d5 corpus parquet order, 8,765 rows. Use 238 development and 239 confirmation Codeforces training queries from the fixed v3 halves with their sole training gold. Never consult confirmation results to select. Audit exact normalized-text duplicates across halves. Prior experiments used all 477 for depth and representation diagnostics. Neither random assignment nor withholding this round's confirmation scores rules out related problems. Published external benchmarks are contextual only.
+
+Use Windows i5-13420H CPU for comparable native model timing, four Torch intra-op threads and one inter-op, FP32, eval mode, no remote code. Use batch 16 for length-sorted indexing, three synthetic warmup queries before warm measurements, single-query inference for ranking, three repeats for first 24 development IDs. Measure cold process model loading from local files, one full fresh index per encoder, separate query and cosine + deterministic sort timers, process CPU seconds and sampled resident memory. Repeated searches share the matrix. Exclude network/loading from inference. Record downloaded bytes separately from on-disk files, raw matrix size, and truncation. Use L2 units and FP32 cosine, score descending then lexical document ID ascending for ties. Save top 200 and full gold rank. Compute binary NDCG@10, MRR@10, Recall@10/50/100/200, rank changes and 10,000 paired query bootstrap draws (seed 20261208). Screening four alternatives is exploratory. Use B once on the locked finalist/control.
+
+Qualify on A with at least +3 percentage points Recall@50 and positive lower paired 95% limit, nonnegative NDCG@10 difference, warm mean query plus search at most 125% of E5, peak RSS at most 4 GiB and full indexing at most 150% of control time. Rank eligible arms by Recall@50 then NDCG then latency. If none qualifies, still evaluate the highest A Recall@50 alternative end-to-end as a diagnostic, breaking ties identically. Confirm on B with at least +1.5 points Recall@50, positive paired lower bound, and positive post-K50 NDCG difference with positive lower bound. Require mean end-to-end cost at most 125% of E5 and no new infrastructure failure or known-wrong promotion increase to recommend switching. Inadequate provenance blocks claims of uncontaminated generalization. Use restricted Phase B Linux Docker for first-example K50 on actual B candidates for the control/finalist, same one-second timeout, 12 workers and stable reranking. Record actual run costs separately from native retrieval time. Abort scoring for broken archive integrity, corpus identity, invalid weights/configuration, nonfinite embeddings, or isolation failures. Keep independently valid results if a model is unavailable. No held-out evaluation.
+
+### Architecture and evidence sources
+
+Production prefixes every E5 input in `src/encoder.py`, caps input at 512 tokens and requests normalized SentenceTransformer embeddings. The CPU batch size is 16. Stage 1 ranks dense cosine scores. The fixed-depth verifier runs parsed stdin examples for the top 50 and promotes passers in their original order. Its checkpoint key covers ordered candidate IDs and code, query ID, example, padding policy and execution settings. Each finalist comparison uses fresh verdicts for its actual candidates. Archive replay by query ID alone would be invalid across retrievers.
+
+The prior example-stripping, head/tail and window-max experiments are separate interventions. Stripping reduced recall on both panels, head/tail gained 0.24 points on truncated A, and the window method exceeded its amended latency limit. This study keeps problem text intact. Version manifests address source code by content hash independently of its encoder. Embeddings in `src/cache.py` key on model name and prefixed text. Changing model names alone does not isolate tokenizer revisions, pooling, lengths, normalization or vector dimensions within a shared NPZ.
+
+Any approved migration would require a separate encoder and tokenizer identity, weight and tokenizer revisions, text-formatting and pooling contract, maximum length, numeric precision and normalization in the vector namespace. Reindex every distinct text for the new representation, retain the old E5 namespace for replay, and validate version-local ID ordering before changing a configuration default. Separate checkpoint filenames simplify attribution even when identical candidate lists are eligible for reuse. This research writes private FP32 matrices and pins their SHA-256 for confirmation. The production image size impact would depend on whether old weights were retained in the same image. Disk weights and runtime memory are reported separately.
+
+The source review identified confirmed training-domain leakage for the compact denserepr model. Its predecessor explicitly used CoIR training splits including APPS. UniXcoder brings documented GitHub/CodeSearchNet exposure, for which contest-solution overlap remains possible. The general models also lack row-level exclusion proof. CodeRankEmbed's reported 60.1 aggregate CoIR NDCG cannot establish an AppsRetrieval result under this corpus and ranking protocol. [Model survey and provenance](../artifacts/embedding_research/sources.md) · [Registered model revisions and protocol](../artifacts/embedding_research/registration.md)
+
+### Collection continuity
+
+On December 8 the original command session ended after saving the E5 development result. No alternative had a complete result or saved matrix, and no selection or confirmation output existed. At 11:00 IST the continuation verified the frozen receipts and the saved E5 matrix digest before restarting the four missing development runs in the original order. E5's original timing is retained. This interruption separates control and alternative measurements in time. Cold indexing has one observation per model, so thermal state, OS file caching and background load can affect timing ratios. Selection thresholds were already fixed.
+### Results
+
+The registered development screen used 238 training queries. The fixed finalist and control were evaluated on 239 separate training queries. All five encoders used the same 8,765 documents and lexical document-ID tie breaking.
+
+#### Half A
+
+| Model | NDCG@10 | MRR@10 | R@10 | R@50 | R@100 | R@200 | ΔR@50 [95% CI], pp | Gold rank better / worse / tied |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |
+| e5 | 4.20 | 3.56 | 6.30 | 16.81 | 24.79 | 33.61 | +0.00 [+0.00, +0.00] | 0 / 0 / 238 |
+| small | 1.87 | 1.66 | 2.52 | 8.40 | 10.08 | 15.13 | -8.40 [-13.45, -3.36] | 87 / 148 / 3 |
+| bge | 4.44 | 3.62 | 7.14 | 11.34 | 14.29 | 19.33 | -5.46 [-10.08, -0.84] | 79 / 158 / 1 |
+| mini | 5.71 | 4.87 | 8.40 | 13.03 | 17.23 | 25.63 | -3.78 [-8.40, +0.42] | 93 / 143 / 2 |
+| unix | 1.77 | 1.41 | 2.94 | 7.14 | 9.66 | 16.39 | -9.66 [-14.71, -5.04] | 81 / 156 / 1 |
+
+#### Half B
+
+| Model | NDCG@10 | MRR@10 | R@10 | R@50 | R@100 | R@200 | ΔR@50 [95% CI], pp | Gold rank better / worse / tied |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |
+| e5 | 6.42 | 5.67 | 8.79 | 16.32 | 25.94 | 33.47 | +0.00 [+0.00, +0.00] | 0 / 0 / 239 |
+| mini | 3.43 | 2.56 | 6.28 | 11.30 | 16.74 | 25.10 | -5.02 [-10.04, +0.00] | 85 / 152 / 2 |
+
+Development costs use seconds for model load and full indexing, milliseconds for single-query timing, and MiB for memory and storage. Each sampled working set covers the entire process. The query phase follows indexing on A, so it can retain allocator memory. Timing excludes download and Docker startup.
+
+| Model | Load s | Index s / docs per s | Index CPU core-equivalents | Encode mean / P50 / P95 ms | Search mean ms | Retrieval mean ms | Peak index / query MiB | Matrix MiB | Truncated docs / A queries |
+| --- | ---: | --- | ---: | --- | ---: | ---: | --- | ---: | --- |
+| e5 | 8.65 | 2600.7 / 3.37 | 3.37 | 366.7 / 376.0 / 448.0 | 2.09 | 368.8 | 1135.9 / 789.5 | 25.7 | 587 / 155 |
+| small | 5.58 | 1237.2 / 7.08 | 3.16 | 458.8 / 458.7 / 603.8 | 2.72 | 461.5 | 886.6 / 776.2 | 12.8 | 587 / 155 |
+| bge | 4.84 | 1248.5 / 7.02 | 3.25 | 409.2 / 435.3 / 639.5 | 2.36 | 411.5 | 911.9 / 785.9 | 12.8 | 587 / 158 |
+| mini | 5.53 | 460.8 / 19.02 | 3.41 | 123.0 / 117.2 / 161.3 | 2.65 | 125.6 | 800.3 / 678.8 | 12.8 | 2061 / 233 |
+| unix | 2.88 | 3449.1 / 2.54 | 3.69 | 1128.9 / 1197.5 / 1304.4 | 3.33 | 1132.3 | 1115.9 / 828.1 | 25.7 | 624 / 158 |
+
+The development Recall@50 versus warm retrieval latency Pareto frontier contains e5, mini. This descriptive comparison uses point estimates. The registered gates also constrain uncertainty, indexing time and memory.
+
+Qualifying development alternatives: none. Locked finalist: mini. The development file includes the six individual gate outcomes and the three warm timing repeats.
+
+| Model | Post-K50 NDCG / MRR | Gold passed / improved | Known incorrect passes | Attempts / timeouts / infrastructure errors | Mean / P95 verification s | Composed mean / P95 s | Container peak MiB |
+| --- | --- | --- | ---: | --- | --- | --- | ---: |
+| e5 | 15.19 / 14.85 | 35 / 25 | 2 | 11950 / 119 / 0 | 0.624 / 1.192 | 1.753 / 2.469 | 810.1 |
+| mini | 10.31 / 10.25 | 24 / 21 | 0 | 11950 / 44 / 0 | 0.417 / 1.116 | 0.517 / 1.210 | 414.5 |
+
+Post-K50 paired NDCG@10 difference was -4.89 pp, 95% interval [-9.32, -0.46]. Passed gates: combined_cost, known_wrong, infrastructure. Failed gates: development, confirmation_recall, confirmation_post_ndcg.
+
+Confirmation examples with the largest upward and downward rank changes (query, E5 rank, finalist rank): [['q2024', 6551, 1087], ['q37', 326, 6553]]. The complete paired score files preserve every transition and confidence interval. Known-incorrect counts use the existing independent witnesses. Other non-gold passes have unresolved behavioral correctness.
+
+**Decision. Retain E5-base-v2.** On confirmation, E5 found 39 gold snippets in its top 50 and MiniLM found 27. MiniLM brought 12 gold snippets into K50 and displaced 24 others. For q2048 it moved the gold from rank 118 to rank 2. For q104 it moved the rank-1 gold to rank 67, beyond the verifier's reach. MiniLM truncated 233/238 development queries at 256 tokens. That offers a plausible explanation for some losses, but this comparison does not isolate truncation from training or architecture. The two documented incorrect passes for E5 against zero for MiniLM concern previously adjudicated candidates only. They do not estimate the false-pass rate for either retriever.
+
+The two warm retrieval phases have substantial timing variability. On confirmation the E5 encode-plus-search mean was 1.130 seconds and MiniLM's was 0.100 seconds. E5's development mean was 0.369 seconds. There was one full index per model, no managed OS page cache and no randomized run order. Absolute service latency would require a single integrated service clock. Candidate coverage and rank metrics reproduced independently of those timing assumptions. No normalized case-folded, whitespace-collapsed query digest occurred in both halves. Related tasks, unknown pretraining overlap and prior panel reuse still limit generalization.
+
+The original Docker launch encountered a stopped daemon before any candidate ran. The retry used the registered image digest, both preflights passed, and both arms completed all 11,950 attempts. All 104 historical artifact hashes matched before and after, including five frozen files. Fresh E5 matched archived top-10/50/100/200 hit membership on all 477 training queries. Windows ran 63 tests with two platform skips and Linux ran 63 with 17 platform skips. Both exited zero. All 76 tracked and new Python sources compiled. A Windows console encoding error affected only report rendering and was resolved using UTF-8. No model or policy entered production. Frozen held-out scores remain 19.96 NDCG@10 and 19.05 MRR@10.
+
+[Reproduction procedure](../artifacts/embedding_research/reproduce.md) · [Exact train IDs and model files](../artifacts/embedding_research/inputs.json) · [Development estimates and timings](../artifacts/embedding_research/summary_A.json) · [Confirmation estimates](../artifacts/embedding_research/summary_B.json) · [K50 verdict analysis](../artifacts/embedding_research/end_to_end.json) · [Validation receipt](../artifacts/embedding_research/validation.json)
