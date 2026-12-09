@@ -4,7 +4,7 @@ CtrlFind uses CPU E5-base-v2 embeddings to retrieve Python snippets and can rera
 
 ## Install and check with synthetic inputs
 
-From the distribution root, install the extras used by the regression suite and run the authored-input checks.
+From the distribution root, install the extras used by the regression suite and run the authored-input checks. On Windows, select the reviewed CPython 3.13.18 December build with OpenSSL 3.5.10 through `uv sync --python <interpreter-path>`. Verify its downloaded archive against the digest published with the release. [Reviewed interpreter release](https://github.com/astral-sh/python-build-standalone/releases/tag/20261201)
 
 ```sh
 uv --no-config sync --locked --no-build --extra evaluation --extra demo --group research

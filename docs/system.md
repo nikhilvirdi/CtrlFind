@@ -16,7 +16,7 @@ With verification enabled, K50 is the default. K200 is an explicit option. Exper
 
 ## Deployment boundaries
 
-`demo.py` defaults to similarity-only operation. The containerized demo serves similarity only and should be bound to host loopback. A local host demonstration can use a reviewed worker image with explicit opt-in. The offline evaluation controller retains relevance and expected stdout. Its worker receives source, sample stdin and execution settings in a restricted Linux container with no external network or host mounts. Each candidate uses a fresh interpreter and temporary working directory with bounded I/O. The container shares a resource envelope and kernel across candidates. Public candidate execution and complete adversarial isolation are outside the supported scope.
+`demo.py` defaults to similarity-only operation. The containerized demo serves similarity only and should be bound to host loopback. A local host demonstration can use a reviewed worker image with explicit opt-in. The offline controller retains relevance and expected stdout. Each candidate receives source, sample stdin and execution settings in its own restricted Linux container with no external network or host mounts. The container has private writable state, process visibility, and a fixed share of the wave budget. Candidates still share the host kernel and scheduler. Public execution is unsupported.
 
 ## Repository layout
 

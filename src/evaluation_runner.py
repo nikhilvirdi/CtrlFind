@@ -2,21 +2,38 @@
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 import re
 import subprocess
-from tempfile import TemporaryDirectory
+from threading import Lock
+import time
+from uuid import uuid4
 
 from . import execute
 from .bounded_io import CANDIDATE_OUTPUT_LIMITS, OutputLimitExceeded, OutputLimits, PipeCapture
 
 
 WORKER_LIMITS = {
-    "memory": "4g", "cpus": 12, "pids": 256, "tmpfs_mib": 512,
+    "isolation": "one-container-per-candidate-v1",
+    "allocation": "fixed-share-by-configured-workers",
+    "memory_mib": 4096, "cpus": 12, "pids": 256, "tmpfs_mib": 512,
     "uid": 65534, "stdout_bytes": CANDIDATE_OUTPUT_LIMITS.stdout,
     "stderr_bytes": CANDIDATE_OUTPUT_LIMITS.stderr, "transport_stderr_bytes": 65536,
     "transport_timeout_seconds": 240,
 }
+CPU_PERIOD_US = 100_000
+WAVE_LABEL = "io.ctrlfind.verification-wave"
+
+
+def candidate_limits(workers: int) -> dict[str, int]:
+    if type(workers) is not int or not 1 <= workers <= WORKER_LIMITS["cpus"]:
+        raise ValueError("Use 1–12 offline verification workers")
+    return {"memory_mib": WORKER_LIMITS["memory_mib"] // workers,
+            "tmpfs_mib": WORKER_LIMITS["tmpfs_mib"] // workers,
+            "pids": WORKER_LIMITS["pids"] // workers,
+            "cpu_period_us": CPU_PERIOD_US,
+            "cpu_quota_us": WORKER_LIMITS["cpus"] * CPU_PERIOD_US // workers}
 
 # Candidate subprocesses receive fresh pipes. The worker closes the request pipe,
 # prevents same-UID ptrace and descriptor inspection, and holds no expected answers.
@@ -40,38 +57,27 @@ with tempfile.TemporaryDirectory() as folder:
     sys.path.insert(0, folder)
     from src.execute import capture_batch, VerificationOutcome
     sys.path.pop(0)
-captured = capture_batch(request["codes"], request["stdin"], request["timeout"], request["workers"])
-print(json.dumps([{"status": row.value} if isinstance(row, VerificationOutcome)
-                  else {"stdout": row} for row in captured], ensure_ascii=True))
+row, = capture_batch([request["code"]], request["stdin"], request["timeout"], 1)
+print(json.dumps({"status": row.value} if isinstance(row, VerificationOutcome)
+                 else {"stdout": row}, ensure_ascii=True))
 """
 
 
 class OfflineVerifier:
-    """Run a verification wave in a locally provisioned, reviewed Linux image."""
+    """Run each candidate in a fresh container from a reviewed local Linux image."""
 
     def __init__(self, image: str):
         if not re.fullmatch("sha256:[0-9a-f]{64}", image):
             raise ValueError("Use a local Linux image ID of the form sha256:<64 hex digits>")
         self.image = image
         self._image_checked = False
-        self.command = [
-            "docker", "create", "--init", "--pull", "never", "-i", "--network", "none",
-            "--read-only", "--user", "65534:65534", "--cap-drop", "ALL",
-            "--security-opt", "no-new-privileges", "--memory", WORKER_LIMITS["memory"],
-            "--memory-swap", WORKER_LIMITS["memory"], "--ipc", "none",
-            "--pids-limit", str(WORKER_LIMITS["pids"]), "--cpus", str(WORKER_LIMITS["cpus"]),
-            "--log-driver", "none", "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=512m,mode=1777",
-            "--tmpfs", "/app:ro,noexec,nosuid,nodev,size=1m",
-            "--workdir", "/tmp", "--entrypoint", "/usr/bin/env",
-            image, "-i", "PATH=/usr/local/bin:/usr/bin:/bin", "HOME=/tmp", "LANG=C.UTF-8",
-            "python", "-B", "-X", "utf8", "-c", _WORKER,
-        ]
+        self._wave_lock = Lock()
         self.modules = {
             name: Path(__file__).with_name(name).read_text(encoding="utf-8")
             for name in ("execute.py", "config.py", "bounded_io.py")
         }
 
-    def _transport(self, request: dict, count: int) -> bytes:
+    def _check_image(self) -> None:
         if not self._image_checked:
             inspected = subprocess.run(
                 ["docker", "image", "inspect", "--format", "{{.Os}} {{json .Config.Volumes}}", self.image],
@@ -80,40 +86,35 @@ class OfflineVerifier:
             if inspected not in (b"linux null", b"linux {}"):
                 raise ValueError("Worker image must be Linux and declare no writable volumes")
             self._image_checked = True
+
+    def _command(self, wave: str, limits: dict[str, int]) -> list[str]:
+        memory = f"{limits['memory_mib']}m"
+        return [
+            "docker", "run", "--rm", "--label", f"{WAVE_LABEL}={wave}", "--hostname", "ctrlfind-candidate",
+            "--init", "--pull", "never", "-i", "--network", "none",
+            "--read-only", "--user", "65534:65534", "--cap-drop", "ALL",
+            "--security-opt", "no-new-privileges", "--memory", memory, "--memory-swap", memory,
+            "--ipc", "none", "--cgroupns", "private", "--pids-limit", str(limits["pids"]),
+            "--cpu-period", str(limits["cpu_period_us"]), "--cpu-quota", str(limits["cpu_quota_us"]),
+            "--log-driver", "none", "--tmpfs", f"/tmp:rw,noexec,nosuid,nodev,size={limits['tmpfs_mib']}m,mode=1777",
+            "--tmpfs", "/app:ro,noexec,nosuid,nodev,size=1m", "--workdir", "/tmp",
+            "--entrypoint", "/usr/bin/env", self.image, "-i",
+            "PATH=/opt/worker-python/bin:/usr/local/bin:/usr/bin:/bin", "HOME=/tmp", "LANG=C.UTF-8",
+            "python", "-B", "-X", "utf8", "-c", _WORKER,
+        ]
+
+    def _transport(self, wave: str, request: dict, limits: dict[str, int]) -> bytes:
         # JSON escaping can use six ASCII bytes for one output byte.
-        limits = OutputLimits(count * (6 * CANDIDATE_OUTPUT_LIMITS.stdout + 32) + 128,
-                              WORKER_LIMITS["transport_stderr_bytes"])
-        with TemporaryDirectory(prefix="ctrlfind-worker-") as directory:
-            cidfile = Path(directory) / "cid"
-            command = [*self.command[:2], "--cidfile", str(cidfile), *self.command[2:]]
-            try:
-                subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                               timeout=15, check=True)
-                cid = self._container_id(cidfile)
-                return self._start(cid, request, limits)
-            finally:
-                if cidfile.exists():
-                    subprocess.run(["docker", "container", "rm", "-f", self._container_id(cidfile)],
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                   timeout=10, check=True)
-
-    @staticmethod
-    def _container_id(cidfile: Path) -> str:
-        cid = cidfile.read_text(encoding="ascii").strip()
-        if not re.fullmatch("[0-9a-f]{64}", cid):
-            raise ValueError("Worker container ID is invalid")
-        return cid
-
-    @staticmethod
-    def _start(cid: str, request: dict, limits: OutputLimits) -> bytes:
-        with subprocess.Popen(["docker", "start", "-ai", cid], stdin=subprocess.PIPE,
+        transport_limits = OutputLimits(6 * CANDIDATE_OUTPUT_LIMITS.stdout + 160,
+                                        WORKER_LIMITS["transport_stderr_bytes"])
+        with subprocess.Popen(self._command(wave, limits), stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0) as process:
-            capture = PipeCapture(process, limits)
+            capture = PipeCapture(process, transport_limits)
             try:
                 stdout, _ = capture.read(json.dumps(request).encode("ascii"),
                                          WORKER_LIMITS["transport_timeout_seconds"])
                 if process.returncode:
-                    raise ValueError("Worker did not produce a complete response")
+                    raise ValueError("Candidate container did not produce a complete response")
                 return stdout
             finally:
                 try:
@@ -123,30 +124,64 @@ class OfflineVerifier:
                 finally:
                     capture.close()
 
+    @staticmethod
+    def _containers(wave: str, timeout: float = 10) -> list[str]:
+        listed = subprocess.check_output(["docker", "container", "ls", "--all", "--quiet", "--no-trunc",
+                                          "--filter", f"label={WAVE_LABEL}={wave}"], timeout=timeout)
+        containers = listed.decode("ascii").splitlines()
+        if not all(re.fullmatch(r"[0-9a-f]{64}", cid) for cid in containers):
+            raise ValueError("Invalid candidate container inventory")
+        return containers
+
+    def _cleanup_wave(self, wave: str) -> None:
+        remaining = self._containers(wave)
+        if not remaining:
+            return
+        # Daemon auto-removal may race this request. Verify the exact wave is absent.
+        subprocess.run(["docker", "container", "rm", "-f", *remaining], capture_output=True, timeout=10)
+        deadline = time.monotonic() + 10
+        while self._containers(wave, timeout=max(0.01, deadline - time.monotonic())):
+            if time.monotonic() >= deadline:
+                raise ValueError("Candidate container removal could not be confirmed")
+            time.sleep(0.05)
+
+    def _capture_candidate(self, wave: str, code: str, stdin: str, timeout: float, limits: dict[str, int]):
+        request = {"code": code, "stdin": stdin, "timeout": timeout, "modules": self.modules}
+        row = json.loads(self._transport(wave, request, limits))
+        if isinstance(row, dict):
+            if set(row) == {"stdout"}:
+                output = row["stdout"]
+                if output is None or (isinstance(output, str)
+                                      and len(output.encode("utf-8")) <= CANDIDATE_OUTPUT_LIMITS.stdout):
+                    return output
+            elif set(row) == {"status"} and row["status"] in ("TIMEOUT", "OUTPUT_LIMIT", "INFRASTRUCTURE_ERROR"):
+                return execute.VerificationOutcome(row["status"])
+        raise ValueError("Invalid candidate capture")
+
     def __call__(self, codes, example, timeout, *, workers, allow_trailing_padding, detailed):
         stdin, expected = example
-        if type(workers) is not int or not 1 <= workers <= 12 or not 1 <= len(codes) <= 200:
-            raise ValueError("Use 1–12 workers and 1–200 candidates per wave")
+        limits = candidate_limits(workers)
+        if not 1 <= len(codes) <= 200:
+            raise ValueError("Use 1–200 candidates per wave")
         if not 0 < timeout <= 1:
             raise ValueError("Offline verification requires a timeout of at most one second")
-        request = {"codes": codes, "stdin": stdin, "timeout": timeout,
-                   "workers": workers, "modules": self.modules}
         try:
-            reply = json.loads(self._transport(request, len(codes)))
-            if not isinstance(reply, list) or len(reply) != len(codes):
-                raise ValueError("Invalid capture response")
-            captured = []
-            for row in reply:
-                if not isinstance(row, dict):
-                    raise ValueError("Invalid candidate capture")
-                if set(row) == {"stdout"} and (row["stdout"] is None or isinstance(row["stdout"], str)):
-                    if isinstance(row["stdout"], str) and len(row["stdout"].encode("utf-8")) > CANDIDATE_OUTPUT_LIMITS.stdout:
-                        raise ValueError("Worker output exceeds the candidate allowance")
-                    captured.append(row["stdout"])
-                elif set(row) == {"status"} and row["status"] in ("TIMEOUT", "OUTPUT_LIMIT", "INFRASTRUCTURE_ERROR"):
-                    captured.append(execute.VerificationOutcome(row["status"]))
-                else:
-                    raise ValueError("Invalid candidate capture")
+            with self._wave_lock:
+                self._check_image()
+                wave = uuid4().hex
+                try:
+                    captured = [None] * len(codes)
+                    with ThreadPoolExecutor(max_workers=workers) as pool:
+                        try:
+                            jobs = {pool.submit(self._capture_candidate, wave, code, stdin, timeout, limits): i
+                                    for i, code in enumerate(codes)}
+                            for job in as_completed(jobs):
+                                captured[jobs[job]] = job.result()
+                        except BaseException:
+                            pool.shutdown(wait=True, cancel_futures=True)
+                            raise
+                finally:
+                    self._cleanup_wave(wave)
         except (OSError, OutputLimitExceeded, subprocess.SubprocessError, ValueError) as exc:
             raise execute.VerificationInfrastructureError("Offline verification worker failed") from exc
         results = execute.compare_outputs(captured, expected, allow_trailing_padding=allow_trailing_padding)

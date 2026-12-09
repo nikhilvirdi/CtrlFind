@@ -45,7 +45,27 @@ jobs:
         with:
           version: '0.13.9'
           enable-cache: false
-      - run: uv --no-config sync --locked --no-build --managed-python --python ${{ matrix.python }} --extra demo --extra evaluation --group research
+      - if: runner.os == 'Linux'
+        run: uv --no-config sync --locked --no-build --managed-python --python ${{ matrix.python }} --extra demo --extra evaluation --group research
+      - name: Install the reviewed Windows CPython build
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'ctrlfind-cpython'
+          $archive = Join-Path $env:RUNNER_TEMP 'ctrlfind-cpython.tar.gz'
+          $digest = 'f8d22ea1ca7274e0f48910911c0082b5b0562b1dd254d1aafa56887a2b4eee10'
+          $url = 'https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.13.18%2B20261201-x86_64-pc-windows-msvc-install_only.tar.gz'
+          Invoke-WebRequest -Uri $url -OutFile $archive -TimeoutSec 60
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $digest) {
+            throw 'Windows interpreter archive digest mismatch'
+          }
+          New-Item -ItemType Directory -Path $root | Out-Null
+          tar -xzf $archive -C $root
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $python = Join-Path $root 'python/python.exe'
+          & $python -c "import ssl; assert ssl.OPENSSL_VERSION.split()[1] == '3.5.10'"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          uv --no-config sync --locked --no-build --python $python --extra demo --extra evaluation --group research
       - run: uv pip check
       - run: uv run --no-sync ruff check src tests tools evaluate.py evaluate_versions.py demo.py index.py versions.py
       - run: uv run --no-sync python -B -X utf8 tools/check_sources.py

@@ -14,7 +14,7 @@ from src.config import ADAPT_LIMIT, DATASET, DEFAULT_K, EXEC_TIMEOUT
 from src.data import Apps, DATASET_REVISION, load_heldout, load_training
 from src.encoder import encoder_identity
 from src.evaluation_archive import historical_scores, replay_training_archive
-from src.evaluation_runner import WORKER_LIMITS
+from src.evaluation_runner import WORKER_LIMITS, candidate_limits
 from src.evaluation_output import (bind_run, evaluation_encoder, evaluation_run, evaluation_workspace,
                                    publish_run, report_path, write_report)
 from src.ranking import METRIC_VERSION, RANKING_VERSION, mean_metrics, retrieval_metrics, similarity_order
@@ -41,6 +41,7 @@ def protocol(apps: Apps, partition: str, policy: str, workers: int, image: str |
         "timeout_seconds": EXEC_TIMEOUT if image else None, "workers": workers if image else None,
         "worker_image": image, "ranking": RANKING_VERSION, "metrics": METRIC_VERSION,
         "worker_limits": WORKER_LIMITS if image else None,
+        "candidate_limits": candidate_limits(workers) if image else None,
         "cutoffs": [10, 50, 100, 200],
         "evidence": "first-supported-dashed-stdin-stdout-example",
         "comparison": "exit-zero-stripped-stdout-scoped-integer-line-padding",

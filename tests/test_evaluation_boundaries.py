@@ -3,6 +3,8 @@ from importlib import util
 from io import StringIO
 import json
 from pathlib import Path
+from subprocess import TimeoutExpired
+from threading import Event
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
@@ -13,7 +15,7 @@ import evaluate
 import index
 from src import data, execute
 from src.evaluation_archive import _checked
-from src.evaluation_runner import OfflineVerifier
+from src.evaluation_runner import OfflineVerifier, WORKER_LIMITS, candidate_limits
 
 
 class DataBoundaryTests(TestCase):
@@ -108,16 +110,68 @@ class OfflineEvaluationTests(TestCase):
     def test_worker_request_contains_no_expected_output_or_relevance(self):
         worker = OfflineVerifier("sha256:" + "a" * 64)
         secret = "controller-only-sentinel"
-        with patch.object(worker, "_transport", return_value=json.dumps(
-                [{"stdout": secret}, {"status": "TIMEOUT"}]).encode()) as run:
-            result = worker(["first", "second"], ("stdin", secret), 1, workers=1,
+        second_finished = Event()
+
+        def response(wave, request, limits):
+            if request["code"] == "first":
+                self.assertTrue(second_finished.wait(2))
+                return json.dumps({"stdout": secret}).encode()
+            second_finished.set()
+            return b'{"status":"TIMEOUT"}'
+
+        with (patch.object(worker, "_check_image"), patch.object(worker, "_cleanup_wave"),
+              patch.object(worker, "_transport", side_effect=response) as run):
+            result = worker(["first", "second"], ("stdin", secret), 1, workers=2,
                             allow_trailing_padding=False, detailed=True)
-        self.assertEqual(result, [execute.VerificationOutcome.PASS, execute.VerificationOutcome.TIMEOUT])
-        payload = run.call_args.args[0]
-        self.assertEqual(set(payload), {"codes", "stdin", "timeout", "workers", "modules"})
-        self.assertNotIn(secret, json.dumps(payload))
-        self.assertNotIn("--mount", worker.command)
-        with patch.object(worker, "_transport", return_value=b'[{"status":"PASS"}]'):
+            self.assertEqual(result, [execute.VerificationOutcome.PASS, execute.VerificationOutcome.TIMEOUT])
+            self.assertEqual(len({call.args[0] for call in run.call_args_list}), 1)
+            requests = [call.args[1] for call in run.call_args_list]
+            self.assertCountEqual([request["code"] for request in requests], ["first", "second"])
+            for request in requests:
+                self.assertEqual(set(request), {"code", "stdin", "timeout", "modules"})
+                self.assertNotIn(secret, json.dumps(request))
+            for malformed in (b'{"status":"PASS"}', b'[{"stdout":"ok"}]'):
+                run.side_effect = None
+                run.return_value = malformed
+                with self.assertRaises(execute.VerificationInfrastructureError):
+                    worker(["code"], ("stdin", secret), 1, workers=1,
+                           allow_trailing_padding=False, detailed=True)
+
+    def test_candidate_budgets_never_multiply_wave_limits(self):
+        worker = OfflineVerifier("sha256:" + "a" * 64)
+        for workers in range(1, 13):
+            limits = candidate_limits(workers)
+            for resource in ("memory_mib", "tmpfs_mib", "pids"):
+                self.assertLessEqual(limits[resource] * workers, WORKER_LIMITS[resource])
+            self.assertLessEqual(limits["cpu_quota_us"] * workers,
+                                 WORKER_LIMITS["cpus"] * limits["cpu_period_us"])
+        cmd = worker._command("ctrlfind-test", candidate_limits(12))
+        for flag in ("--read-only", "no-new-privileges", "--cgroupns", "private", "65534:65534"):
+            self.assertIn(flag, cmd)
+        self.assertNotIn("--mount", cmd)
+
+    def test_failed_transport_removes_only_containers_in_its_wave(self):
+        worker = OfflineVerifier("sha256:" + "a" * 64)
+        wave = "b" * 32
+        container = "c" * 64
+        with (patch.object(worker, "_check_image"),
+              patch.object(worker, "_containers", side_effect=[[container], []]) as inventory,
+              patch("src.evaluation_runner.uuid4", return_value=SimpleNamespace(hex=wave)),
+              patch("src.evaluation_runner.subprocess.Popen") as launched,
+              patch("src.evaluation_runner.PipeCapture") as capture,
+              patch("src.evaluation_runner.subprocess.run", return_value=SimpleNamespace(returncode=0, stderr=b"")) as remove):
+            port = launched.return_value.__enter__.return_value
+            port.returncode = None
+            capture.return_value.read.side_effect = TimeoutExpired("docker", 240)
             with self.assertRaises(execute.VerificationInfrastructureError):
-                worker(["code"], ("stdin", secret), 1, workers=1,
-                       allow_trailing_padding=False, detailed=True)
+                worker(["code"], ("stdin", "ok"), 1, workers=1, allow_trailing_padding=False, detailed=True)
+            port.kill.assert_called_once_with()
+            self.assertTrue(all(call.args[0] == wave for call in inventory.call_args_list))
+            remove.assert_called_once_with(["docker", "container", "rm", "-f", container],
+                                           capture_output=True, timeout=10)
+            port.returncode = 0
+            capture.return_value.read.side_effect = None
+            capture.return_value.read.return_value = b'{"stdout":"ok"}', b''
+            inventory.side_effect = TimeoutExpired("docker inventory", 10)
+            with self.assertRaises(execute.VerificationInfrastructureError):
+                worker(["code"], ("stdin", "ok"), 1, workers=1, allow_trailing_padding=False, detailed=True)

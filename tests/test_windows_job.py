@@ -39,7 +39,11 @@ class WindowsJobTests(unittest.TestCase):
     def assert_tree_stopped(self, root):
         # The marker is written only after the second generation has launched.
         for name in ("child", "grandchild"):
-            pid = int((Path(root) / name).read_text())
+            marker = Path(root) / name
+            self.assertTrue(marker.is_file(), f"Fixture did not start the {name}")
+            pid_text = marker.read_text()
+            self.assertTrue(pid_text.isdecimal(), f"Fixture did not finish writing the {name} PID")
+            pid = int(pid_text)
             try:
                 handle = _winapi.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
             except OSError as error:
@@ -71,8 +75,8 @@ class WindowsJobTests(unittest.TestCase):
             args = [sys.executable, "-c", self.start_tree("time.sleep(4)", inherit=True)]
             start = time.monotonic()
             with self.assertRaises(subprocess.TimeoutExpired):
-                _windows_job.run(args, input="", timeout=1, cwd=root)
-            self.assertLess(time.monotonic() - start, 3)
+                _windows_job.run(args, input="", timeout=2.5, cwd=root)
+            self.assertLess(time.monotonic() - start, 4)
             self.assert_tree_stopped(root)
 
     def test_blocked_stdin_still_times_out(self):
@@ -88,8 +92,8 @@ class WindowsJobTests(unittest.TestCase):
             args = [sys.executable, "-c", self.start_tree("time.sleep(4)", inherit=True)]
             start = time.monotonic()
             with patch.object(_windows_job, "_kill_job", return_value=0), self.assertRaises(OSError):
-                _windows_job.run(args, input="x" * (1 << 20), timeout=1, cwd=root)
-            self.assertLess(time.monotonic() - start, 3)
+                _windows_job.run(args, input="x" * (1 << 20), timeout=2.5, cwd=root)
+            self.assertLess(time.monotonic() - start, 4)
             self.assert_tree_stopped(root)
 
     def test_member_wait_reports_timeout_and_rejects_unexpected_status(self):

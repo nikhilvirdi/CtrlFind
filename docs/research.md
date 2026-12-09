@@ -94,7 +94,7 @@ The three snapshots used an AST-equivalent reformatted original, a blindly mutat
 
 **Conclusion validity.** Confidence intervals quantify paired variation for their respective panels and comparison rules. They do not address source selection, dataset redistribution, or unknown alternate solutions. Seven historical source fingerprint references covering five distinct digests remain unreconstructed.
 
-Controlled local research and restricted offline evaluation use the documented worker arrangement. The local demo defaults to similarity and requires explicit worker configuration for execution. A container wave shares a kernel and resource envelope between candidates. Per-candidate adversarial isolation remains incomplete. Publicly accessible candidate execution is outside the supported deployment scope. [System overview](system.md)
+Controlled local research and restricted offline evaluation use the documented worker arrangement. The local demo defaults to similarity and requires explicit worker configuration for execution. In the historical shared-container arrangement, a benign marker changed a peer verdict. Current offline execution uses a fresh container and fixed resource share per candidate. The host kernel and scheduler remain shared, and publicly accessible candidate execution is outside the supported deployment scope. [System overview](system.md)
 
 ## Architectural decisions
 

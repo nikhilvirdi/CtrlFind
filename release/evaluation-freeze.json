@@ -1,0 +1,576 @@
+{
+  "architecture": {
+    "adaptive": "experimental",
+    "candidate_limits_at_default_workers": {
+      "cpu_period_us": 100000,
+      "cpu_quota_us": 100000,
+      "memory_mib": 341,
+      "pids": 21,
+      "tmpfs_mib": 42
+    },
+    "checkpoint_policy": "retry-timeouts-resume-complete-pass-fail-only",
+    "cleanup": "daemon auto-remove with scoped wave inventory and fail-closed verification",
+    "comparison": "exit-zero-stripped-stdout-scoped-integer-line-padding",
+    "cutoffs": [
+      10,
+      50,
+      100,
+      200
+    ],
+    "dataset": "CoIR-Retrieval/apps",
+    "dataset_revision": "f22508f96b7a36c2415181ed8bb76f76e04ae2d5",
+    "deep_opt_in": 200,
+    "default_policy": "k50",
+    "embedding_cache_policy": "validated-protocol-local-no-historical-seed",
+    "encoder": {
+      "dimensions": 768,
+      "document_prefix": "passage: ",
+      "dtype": "float32",
+      "inference": "sentence-transformers/torch/cpu/float32/eval/torch=2.15.0+cpu/sentence-transformers=6.3.0/transformers=5.24.1/tokenizers=0.23.3",
+      "max_length": 512,
+      "model": "intfloat/e5-base-v2",
+      "model_revision": "f52bf8ec8c7124536f0efb74aca902b2995e5bcd",
+      "normalize": true,
+      "pooling": "attention-mask-mean",
+      "preprocessing": "raw-text-with-prefix",
+      "query_prefix": "query: ",
+      "schema": 2,
+      "tokenizer": "intfloat/e5-base-v2",
+      "tokenizer_revision": "f52bf8ec8c7124536f0efb74aca902b2995e5bcd",
+      "truncation": "right-with-special-tokens"
+    },
+    "evidence": "first-supported-dashed-stdin-stdout-example",
+    "external_network": false,
+    "fixed_depth": 50,
+    "incomplete_policy": "similarity-fallback-withhold-official-aggregate",
+    "memory_without_extra_swap": true,
+    "metrics": "linear-gain-ndcg-binary-mrr-recall-v1",
+    "ranking": "cosine-descending-id-ascending-stable-promotion-v1",
+    "read_only_root": true,
+    "schema": 2,
+    "timeout_seconds": 1.0,
+    "worker_count": 12,
+    "worker_limits": {
+      "allocation": "fixed-share-by-configured-workers",
+      "cpus": 12,
+      "isolation": "one-container-per-candidate-v1",
+      "memory_mib": 4096,
+      "pids": 256,
+      "stderr_bytes": 65536,
+      "stdout_bytes": 65536,
+      "tmpfs_mib": 512,
+      "transport_stderr_bytes": 65536,
+      "transport_timeout_seconds": 240,
+      "uid": 65534
+    },
+    "worker_uid_gid": [
+      65534,
+      65534
+    ]
+  },
+  "assessment_date_ist": "2026-12-09",
+  "blocking_findings": [
+    {
+      "id": "operating_budget",
+      "required": "Record acceptance of isolated per-candidate caps and reserve time consistent with the measured K50 range"
+    },
+    {
+      "id": "sealed_provisioning",
+      "required": "Finalize the clean source identity and obtain separate authorization for controller-only held-out provisioning"
+    }
+  ],
+  "closed_findings": [
+    {
+      "evidence": "isolation-validation.json",
+      "id": "shared-wave-state"
+    }
+  ],
+  "corpus_identity": {
+    "corpus_sha256": "5276f6e69d9ac0229c509d6905bd51fb3aff9c614eb090ea0c03407319239a50",
+    "documents": 8765,
+    "ordered_ids_sha256": "028e67190ec3aea5616b7049b91dd24d39bd94483b4eebdec6a27febfb6ab4dd",
+    "ordering": "lexical document ID"
+  },
+  "held_out_authorized": false,
+  "held_out_data_accessed": false,
+  "historical": {
+    "archived_training_replay_counts": [
+      477,
+      477
+    ],
+    "historical_mteb": "2.21.7",
+    "mrr_at_10_100_scale": 19.05,
+    "ndcg_at_10_100_scale": 19.96,
+    "unreconstructed_source_fingerprint_references": 7,
+    "unreconstructed_unique_digests": 5,
+    "validated_receipt_entries": 137
+  },
+  "isolation_validation": {
+    "descendant_and_output_checks": [
+      "TIMEOUT",
+      "PASS",
+      "OUTPUT_LIMIT",
+      "PASS"
+    ],
+    "fresh_containers": {
+      "1-observer-first": [
+        "PASS",
+        "PASS"
+      ],
+      "1-writer-first": [
+        "PASS",
+        "PASS"
+      ],
+      "12-observer-first": [
+        "PASS",
+        "PASS"
+      ],
+      "12-writer-first": [
+        "PASS",
+        "PASS"
+      ],
+      "2-observer-first": [
+        "PASS",
+        "PASS"
+      ],
+      "2-writer-first": [
+        "PASS",
+        "PASS"
+      ]
+    },
+    "original_shared_wave": [
+      "PASS",
+      "FAIL"
+    ],
+    "paired_operational_cost": {
+      "basis": "authored identical candidates; three paired repeats per cell; projection excludes retrieval",
+      "corrected": {
+        "full_depth_projection_hours": 14.014650842526256,
+        "median_candidates_per_second": 3.7312143737460866,
+        "median_s_per_k50_wave": 13.400462956997217,
+        "range_s": [
+          11.569290226001613,
+          26.653038342999935
+        ]
+      },
+      "previous": {
+        "full_depth_projection_hours": 1.2432682317618855,
+        "median_candidates_per_second": 42.059843025637385,
+        "median_s_per_k50_wave": 1.1887823729994125,
+        "range_s": [
+          1.1698691799974767,
+          1.1991950209994684
+        ]
+      }
+    },
+    "remaining_containers": [],
+    "resource_limit_and_peer": "passed"
+  },
+  "kind": "provisional_evaluation_engineering_freeze",
+  "observed_evidence_sha256": {
+    "baseline.json": "e65369e0f10c1bb9ec1ac7127223939f22d2584a5b92a04e220c6ac169e019c9",
+    "baseline.py": "28510b0cbd1eef8dc25966c09993fbf788fcd6a3fb574dc35f5aa81ab83236e6",
+    "final-worker-inventory.json": "55160ddabb5babf7dc30022da1ee1744ff726ee5b465991e532066ee54f10a37",
+    "final-worker-osv.json": "435e871da19c9067612cf8de5113ab2687297cf3b3c83cd14484304bebed90a1",
+    "isolation-validation.json": "7269867787fa38e84ed095e984a5b76dd23b3b386d5c4b80092143df61dc7318",
+    "resource-comparison.json": "8e5a43937fe28726409b75a1536efb21d395634c037b796bcd85c1338560fe8d",
+    "synthetic-acceptance.json": "57769b08d406d7d1f693269e6da06c1687cc6c20274b7368b5acc8f3e2bec8a9",
+    "synthetic_acceptance.py": "32c4ed68e87191ce301e6487ce0cad98e6b8a610cb958e696a5c3790b344d3a1",
+    "validate_final_isolation.py": "609950705915da1c062334067b782083f77e0cc4dece1d25df4ba05969443f5d"
+  },
+  "previous_freeze_manifest_sha256": "b805d743dee4e98c1da4c7316ed7348849533f0a89f34246c6c37ebeffc76973",
+  "registration_status": "pending_source_provisioning_and_operating_budget_acceptance",
+  "runtime": {
+    "controller": {
+      "cpu_threads": 12,
+      "cuda": null,
+      "expat": "expat_2.11.0",
+      "interpreter_sha256": "55ef8aaa5002e886e1527b99724925eb653debd67e3a6e25aa6a9fca3bc6105e",
+      "mteb": "2.21.0",
+      "openssl": "OpenSSL 3.5.10 1 Dec 2026",
+      "os_release": "Ubuntu 26.04.1 LTS",
+      "python": "3.11.18 (main, Dec  1 2026, 15:54:26) [Clang 23.1.3 ]",
+      "sentence_transformers": "6.3.0",
+      "sqlite": "3.54.1",
+      "system": "Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.43",
+      "torch": "2.15.0+cpu"
+    },
+    "controller_interpreter_archive_sha256": "5d3be3d499b5b68b95f06e310a1d79fddaad5012b0b657f292e649bda355b749",
+    "controller_interpreter_release": "20261201",
+    "controller_protocol_runtime": {
+      "cpu_threads": 12,
+      "dependencies": [
+        [
+          "Jinja2",
+          "3.1.6"
+        ],
+        [
+          "MarkupSafe",
+          "3.0.4"
+        ],
+        [
+          "PyYAML",
+          "6.0.4"
+        ],
+        [
+          "Pygments",
+          "2.21.0"
+        ],
+        [
+          "annotated-doc",
+          "0.0.7"
+        ],
+        [
+          "annotated-types",
+          "0.8.0"
+        ],
+        [
+          "anyio",
+          "4.16.0"
+        ],
+        [
+          "certifi",
+          "2026.11.20"
+        ],
+        [
+          "charset-normalizer",
+          "3.5.3"
+        ],
+        [
+          "click",
+          "8.5.1"
+        ],
+        [
+          "cloudpickle",
+          "3.1.3"
+        ],
+        [
+          "datasets",
+          "5.2.0"
+        ],
+        [
+          "dill",
+          "0.4.1"
+        ],
+        [
+          "filelock",
+          "4.3.3"
+        ],
+        [
+          "fsspec",
+          "2026.9.0"
+        ],
+        [
+          "h11",
+          "0.16.0"
+        ],
+        [
+          "hf-xet",
+          "1.8.2"
+        ],
+        [
+          "httpcore2",
+          "2.18.1"
+        ],
+        [
+          "httpx2",
+          "2.18.1"
+        ],
+        [
+          "huggingface_hub",
+          "2.4.0"
+        ],
+        [
+          "idna",
+          "3.21"
+        ],
+        [
+          "joblib",
+          "1.6.0"
+        ],
+        [
+          "markdown-it-py",
+          "4.3.0"
+        ],
+        [
+          "mdurl",
+          "0.1.2"
+        ],
+        [
+          "mpmath",
+          "1.3.0"
+        ],
+        [
+          "mteb",
+          "2.21.0"
+        ],
+        [
+          "multiprocess",
+          "0.70.19"
+        ],
+        [
+          "narwhals",
+          "2.31.0"
+        ],
+        [
+          "networkx",
+          "3.6.1"
+        ],
+        [
+          "numpy",
+          "2.4.6"
+        ],
+        [
+          "packaging",
+          "26.4"
+        ],
+        [
+          "pandas",
+          "3.1.2"
+        ],
+        [
+          "polars",
+          "2.2.0"
+        ],
+        [
+          "polars-runtime-32",
+          "2.2.0"
+        ],
+        [
+          "pyarrow",
+          "26.0.1"
+        ],
+        [
+          "pydantic",
+          "2.14.4"
+        ],
+        [
+          "pydantic_core",
+          "2.50.5"
+        ],
+        [
+          "python-dateutil",
+          "4.0.0"
+        ],
+        [
+          "pytrec_eval-terrier",
+          "0.5.11"
+        ],
+        [
+          "regex",
+          "2026.12.6"
+        ],
+        [
+          "requests",
+          "2.34.2"
+        ],
+        [
+          "rich",
+          "15.0.0"
+        ],
+        [
+          "safetensors",
+          "0.8.0"
+        ],
+        [
+          "scikit-learn",
+          "1.9.1"
+        ],
+        [
+          "scipy",
+          "1.17.1"
+        ],
+        [
+          "sentence-transformers",
+          "6.3.0"
+        ],
+        [
+          "setuptools",
+          "84.2.1"
+        ],
+        [
+          "shellingham",
+          "1.5.4"
+        ],
+        [
+          "sympy",
+          "1.14.0"
+        ],
+        [
+          "threadpoolctl",
+          "3.8.0"
+        ],
+        [
+          "tokenizers",
+          "0.23.3"
+        ],
+        [
+          "torch",
+          "2.15.0+cpu"
+        ],
+        [
+          "tqdm",
+          "4.70.1"
+        ],
+        [
+          "transformers",
+          "5.24.1"
+        ],
+        [
+          "truststore",
+          "0.10.5"
+        ],
+        [
+          "typer",
+          "0.29.3"
+        ],
+        [
+          "typing-inspection",
+          "0.4.5"
+        ],
+        [
+          "typing_extensions",
+          "4.16.0"
+        ],
+        [
+          "tzdata",
+          "2026.6"
+        ],
+        [
+          "urllib3",
+          "2.8.0"
+        ],
+        [
+          "xxhash",
+          "4.1.0"
+        ]
+      ],
+      "dependency_lock_sha256": "5799328557959cbd5e056860626508733d9730e9ca20592b8191447bb8bf0e9a",
+      "inference_environment": {
+        "MKL_NUM_THREADS": "4",
+        "OMP_NUM_THREADS": "4",
+        "OPENBLAS_NUM_THREADS": "4"
+      },
+      "locale_encoding": "utf-8",
+      "machine": "x86_64",
+      "platform": "Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.43",
+      "python": "3.11.18 (main, Dec  1 2026, 15:54:26) [Clang 23.1.3 ]",
+      "utf8_mode": 1
+    },
+    "controller_runtime": {
+      "cpu_threads": 12,
+      "cuda": null,
+      "expat": "expat_2.11.0",
+      "interpreter_sha256": "55ef8aaa5002e886e1527b99724925eb653debd67e3a6e25aa6a9fca3bc6105e",
+      "mteb": "2.21.0",
+      "openssl": "OpenSSL 3.5.10 1 Dec 2026",
+      "os_release": "Ubuntu 26.04.1 LTS",
+      "python": "3.11.18 (main, Dec  1 2026, 15:54:26) [Clang 23.1.3 ]",
+      "sentence_transformers": "6.3.0",
+      "sqlite": "3.54.1",
+      "system": "Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.43",
+      "torch": "2.15.0+cpu"
+    },
+    "controller_torch_threads": {
+      "interop": 6,
+      "intraop": 4
+    },
+    "cpu": {
+      "logical_processors": 12,
+      "model": "Intel Core i5-13420H",
+      "physical_cores": 8
+    },
+    "debian_package_lock_sha256": "6eff643befc440420c544e3517791389bcdc1d907229104e0aebbbec2b5926b5",
+    "demo_image": "sha256:8415d1fe12b1464a7241557cf8276f460f3fdd3882ad4f14dda91151e68661f6",
+    "docker_engine": "29.9.3",
+    "effective_worker_settings": {
+      "distinct_peer_namespaces": [
+        "mnt",
+        "pid",
+        "ipc",
+        "net"
+      ],
+      "external_network": false,
+      "extra_swap_bytes": 0,
+      "host_mounts": false,
+      "read_only_root": true,
+      "uid_gid": [
+        65534,
+        65534
+      ]
+    },
+    "uv_lock_sha256": "5799328557959cbd5e056860626508733d9730e9ca20592b8191447bb8bf0e9a",
+    "uv_version": "0.13.9",
+    "windows_compatibility_interpreter_archive_sha256": "f8d22ea1ca7274e0f48910911c0082b5b0562b1dd254d1aafa56887a2b4eee10",
+    "windows_compatibility_python": "3.13.18+20261201",
+    "worker_base": "python:3.11.18-slim-trixie@sha256:807598ca5fc229ee3c3df79960185d05138befcd43ebc337d0a0ac3d19612285",
+    "worker_image": "sha256:c50f0fe16ca99808452059fdc95ea5ec4ce8f9e5f644cca23498daf8ae8bf8b2",
+    "worker_interpreter_archive_sha256": "5d3be3d499b5b68b95f06e310a1d79fddaad5012b0b657f292e649bda355b749",
+    "worker_runtime": [
+      "3.11.18 (main, Dec  1 2026, 15:54:26) [Clang 23.1.3 ]",
+      "OpenSSL 3.5.10 1 Dec 2026",
+      "expat_2.11.0",
+      "3.54.1",
+      "6.6.87.2-microsoft-standard-WSL2"
+    ]
+  },
+  "runtime_identity_sha256": "d873bf604f5aecc419408e238e13ffeb50a20c75b8317b2ac59e6832e65f9bb2",
+  "schema": 1,
+  "source": {
+    "base_commit": "59c3add00ec6c30e129027c34545e9773e2ddfbd",
+    "checkout_material_sha256": "f435ce364918de60825fc100659cd3ea2901ff27e4ed8e605fd43d8883b80b49",
+    "final_clean_commit": null,
+    "manifest_excluded_from_source_hashes": true,
+    "materialized_bytes_sha256": {
+      ".dockerignore": "0bf368d7fb02fc42c4591725a7d8352fc07161552e1f79778d634fd77138ecd6",
+      ".github/workflows/validate.yml": "e3169bd2b7a58ccc78acbda586b71ba23225b0ec74b096c4b2c32407fb2505bd",
+      "Dockerfile": "fac370be39dc48a0bb8e0cf9822af58250bc7b8040b978b6673b1e740890c945",
+      "artifacts/query_example_preprocessing.py": "69cd73e44017a2c011c5d007925399b6181b293940b1208df1ee97df6c2e6f75",
+      "debian-security.lock": "6eff643befc440420c544e3517791389bcdc1d907229104e0aebbbec2b5926b5",
+      "demo.py": "1f452e841a740382ff4ca55bf78d68853ec8db47204bfa73c0b298f9528380c9",
+      "evaluate.py": "e30b21eca1e1b92887544fdddabc1e47b379905a939cc4ad4a29b48eb54b20f6",
+      "evaluate_versions.py": "c60cfd0688af80d952c76786b3799864c3800219effa1856f14313b6cf06e486",
+      "index.py": "d271901fe57c986a243c1ee847c70bd3f04bc210b995dd36564e52e76453b1ea",
+      "pyproject.toml": "20faa15d61ef42c925d98712b575c49ceb33b87e2b6b59f03513cdc4699c6a8a",
+      "release/public-files.tsv": "c03c31c15854373eef687b7d0a159c90542230aa5d8b8fde7550bc737c27c55d",
+      "requirements-demo.txt": "436a067eda455ea42fbb490bf067a3e1454d41362065d968009bb30098a9a4e5",
+      "requirements.txt": "7ecabf776ec63a584e90f196a53301ddd7bc46e771c86181fa3bf335ddde8fce",
+      "src/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "src/_windows_job.py": "9fd4f6ff2f60c22b07f444b49dddcc950d135f9d4503728ae0e49cc58a1d4d47",
+      "src/bounded_io.py": "c672051f2985bfb5527c20e9b9e50d245d0af8face1e3569215acc3c80022857",
+      "src/cache.py": "134cf05847bdaa682b121ec659267295160a9af3975a38e1fb00611dd129dce5",
+      "src/config.py": "69a37318c7c998ba0c29b73dff70dc5b9e95b5055f58d6a8859c86c212200bb3",
+      "src/data.py": "2dfda0347f622734ec63f9f5e4771571986754c0378acaa3967e91a89dcec39c",
+      "src/encoder.py": "e9adc82175a009c913ef593a8b4c4ac64a2e04556925ac0ef25c84261433eb73",
+      "src/evaluation_archive.py": "39ad40a7b74412e085b666bc2a774c5f967bbfb65ef7513153140cec03c9b26f",
+      "src/evaluation_output.py": "814d0174be8dca69360d18b32e74145f071b0819d1d5dee91cfa8d17e0596690",
+      "src/evaluation_runner.py": "3ed2cb4a89c7d3e20098dd9ab21ffece7f783eba61212e0449c9ca0d9a1a02b3",
+      "src/evolution.py": "d2ebd51542da3566f718127614eedb45d51111ff0357aedc2fbfe2497fa4f8f5",
+      "src/execute.py": "dc3082f745478de1b25b6f64de66796376e3e32bfd60d827f540c921918b42f5",
+      "src/history.py": "b799d37322da2cb8eeb4aa28336b33c7b11fb9abc52cfc8eba407b021ed72d85",
+      "src/mteb_wrappers.py": "90c5b0343220311f9ab2d3cb3db81ce939f3c4513ba634a5b4cb92c507707043",
+      "src/ranking.py": "f1cdd6a1171dcb8588632c2a7a848a78b5e63b488097f61d962ce632aa0556aa",
+      "src/state_io.py": "249ebf60fe7286337762939d548568cb9898f65275f59b750c34c990b8607b99",
+      "src/versions.py": "c3da15b52b2e9df612a338ca2098e4c0329a19bcfedac8ee64f5dd76d6b52d8d",
+      "tests/test_adaptive_verification.py": "ab066cba8a1c283b336e2c60641dd752ef8f51de3aad1756d1b1cb256a161e8a",
+      "tests/test_evaluation_boundaries.py": "9ef536980d4660a22d7cc3f27d43ffcb8d3311ed16fb18d638090ad091f9f8d7",
+      "tests/test_evaluation_output.py": "54496b8e6a07b52c272f7dc6984f4c07e7603805be7d02a06e1758540a803c07",
+      "tests/test_execute.py": "a7ca2f52a528bf0fa07244f6316ec18d95ae97c3297c6d5328999a3fb0aa97f5",
+      "tests/test_linux_candidate.py": "af14fbd7f22fd4f92a3ab2dfe754877816d188c5a2b42394463a5c32a2dbbde0",
+      "tests/test_query_example_preprocessing.py": "8651896cf787cb3b905b5508e0763b471596940bb6adde5518045e074199fe5a",
+      "tests/test_ranking_and_cache.py": "ae3ec9acad579375c098c80bacad73410987553553d20f16be2f85b5bc778b03",
+      "tests/test_storage_integrity.py": "971472bab40697cb605d33c1b0a64fab1838223ea8d043bffb9d91311501ea63",
+      "tests/test_verification_completion.py": "307c228666cee3111a39d60a17d60f7bdbd963b8e7e20b8c5fb3db29c0fcd889",
+      "tests/test_windows_job.py": "34d87fe4276a929b4c60d2623e7d70659246430dc9e218e3aaf3f26d34255ba2",
+      "tools/check_sources.py": "9fbdb428923007d19ff9860b8c2eea044b8e53e62d931d06f4cda83ec50d9db1",
+      "tools/export_requirements.py": "413ace0517ef8fde59b0c930524aee63561e7f53e3aa9917aee510027c3a16b7",
+      "tools/export_source.py": "9601d6a466371725acf9c578e2dcf0ef150c7c8be425fe8c34bdaefa52a15cbf",
+      "tools/private_research_archive.py": "81b34a54e12d20b4a4f9d5c671211043c954f4fba768e77f1b837b48f3de6fd1",
+      "tools/research_archive.py": "4c731932aeaadbf7d5785d65340e2cf2610188e334986d02a8fa37693223b66b",
+      "tools/supply_chain.py": "b279a8dd5b734da65a3b1ddea62861d3027ef0ba30262286af53f093d0a3db47",
+      "tools/synthetic_smoke.py": "74a9b5e472a9a5a94444d2d2ec222e9052367b4e0c79ac4fad210154f40c55ba",
+      "uv.lock": "5799328557959cbd5e056860626508733d9730e9ca20592b8191447bb8bf0e9a",
+      "versions.py": "a52a218614a2474cb24c6df1da150dc7e17fd2c80bbe5d526765cb7030bf16f2"
+    }
+  }
+}

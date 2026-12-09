@@ -8,6 +8,7 @@ import sys
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from urllib.request import urlopen
+from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -59,29 +60,41 @@ def retrieval(worker_image: str | None, real_encoder: bool) -> None:
 
 
 def worker_limits(image: str) -> None:
-    from src.evaluation_runner import OfflineVerifier
+    from src.evaluation_runner import OfflineVerifier, candidate_limits
 
+    limits = candidate_limits(2)
     probe = """import os
 from pathlib import Path
-assert os.getuid() == 65534
+assert os.getuid() == os.getgid() == 65534
 assert 'CTRL_FIND_PRIVATE_SENTINEL' not in os.environ
-assert set(os.listdir('/sys/class/net')) == {'lo'}
+assert set(os.listdir('/sys/class/net')) == {{'lo'}}
 assert not Path('/var/run/docker.sock').exists()
 assert not Path('/app/artifacts').exists()
 assert os.statvfs('/').f_flag & os.ST_RDONLY
-assert os.statvfs('/tmp').f_blocks * os.statvfs('/tmp').f_frsize <= 512 * 1024**2
-assert Path('/sys/fs/cgroup/memory.max').read_text().strip() == str(4 * 1024**3)
-assert Path('/sys/fs/cgroup/pids.max').read_text().strip() == '256'
+assert os.statvfs('/tmp').f_blocks * os.statvfs('/tmp').f_frsize <= {tmpfs_mib} * 1024**2
+assert Path('/sys/fs/cgroup/memory.max').read_text().strip() == str({memory_mib} * 1024**2)
+assert Path('/sys/fs/cgroup/memory.swap.max').read_text().strip() == '0'
+assert Path('/sys/fs/cgroup/pids.max').read_text().strip() == '{pids}'
 quota, period = map(int, Path('/sys/fs/cgroup/cpu.max').read_text().split())
-assert quota / period == 12
+assert (quota, period) == ({cpu_quota_us}, {cpu_period_us})
+status = Path('/proc/self/status').read_text()
+assert 'NoNewPrivs:\\t1' in status and 'CapEff:\\t0000000000000000' in status
 print(input())
-"""
+""".format(**limits)
     codes = [probe, "while True: pass", "import sys; sys.stderr.buffer.write(b'x' * 65537)"]
+    worker = OfflineVerifier(image)
     with patch.dict(os.environ, {"CTRL_FIND_PRIVATE_SENTINEL": "local controller only"}):
-        outcomes = OfflineVerifier(image)(codes, ("ok", "ok"), 1, workers=2,
-                                          allow_trailing_padding=False, detailed=True)
+        outcomes = worker(codes, ("ok", "ok"), 1, workers=2,
+                          allow_trailing_padding=False, detailed=True)
     assert [row.value for row in outcomes] == ["PASS", "TIMEOUT", "OUTPUT_LIMIT"], outcomes
-    print("Offline worker identity, cgroups, authority, timeout and output limits passed")
+
+    marker = "/tmp/ctrlfind-smoke-" + uuid4().hex
+    writer = f"from pathlib import Path\nPath({marker!r}).touch()\nprint('ok')"
+    observer = f"from pathlib import Path\nprint('shared' if Path({marker!r}).exists() else 'ok')"
+    for workers, pair in ((1, [writer, observer]), (2, [writer, observer]), (2, [observer, writer])):
+        assert worker(pair, ("ok", "ok"), 1, workers=workers, allow_trailing_padding=False,
+                      detailed=False) == [True, True]
+    print("Offline worker restrictions, timeout, output limits and peer temporary-file isolation passed")
 
 
 def demo_startup() -> None:
